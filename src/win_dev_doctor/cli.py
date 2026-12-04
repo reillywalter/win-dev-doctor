@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import platform
 from pathlib import Path
 from typing import Annotated
 
@@ -58,6 +59,21 @@ def _root_callback(
     ] = False,
 ) -> None:
     """Fast, modular CLI doctor for Windows developers."""
+
+
+@app.command()
+def version(
+    verbose: Annotated[
+        bool,
+        typer.Option("--verbose", "-v", help="Show Python, platform, and discovered check count."),
+    ] = False,
+) -> None:
+    """Show the win-dev-doctor version and optional diagnostic details."""
+    console.print(f"win-dev-doctor {__version__}")
+    if verbose:
+        console.print(f"Python: {platform.python_version()}")
+        console.print(f"Platform: {platform.platform()}")
+        console.print(f"Checks: {len(discover_checks())}")
 
 
 @app.command()

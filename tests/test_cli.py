@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 from typer.testing import CliRunner
 
+from win_dev_doctor import __version__
 from win_dev_doctor.cli import app
 from win_dev_doctor.models import CheckResult, Status
 
@@ -18,6 +19,21 @@ def test_version_flag() -> None:
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
     assert "win-dev-doctor" in result.stdout
+
+
+def test_version_command() -> None:
+    result = runner.invoke(app, ["version"])
+    assert result.exit_code == 0
+    assert result.stdout.strip() == f"win-dev-doctor {__version__}"
+
+
+def test_version_verbose_shows_diagnostic_details(monkeypatch) -> None:
+    monkeypatch.setattr("win_dev_doctor.cli.discover_checks", lambda: [object(), object()])
+    result = runner.invoke(app, ["version", "--verbose"])
+    assert result.exit_code == 0
+    assert "Python:" in result.stdout
+    assert "Platform:" in result.stdout
+    assert "Checks: 2" in result.stdout
 
 
 def test_list_command() -> None:
