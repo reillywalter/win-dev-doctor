@@ -30,6 +30,15 @@ class LongPathsCheck(BaseCheck):
     order = 20
 
     def run(self) -> CheckResult:
+        if sys.platform != "win32":
+            return CheckResult(
+                check_id=self.id,
+                name=self.name,
+                category=self.category,
+                status=Status.INFO,
+                summary="Skipped (Windows-only)",
+            )
+
         enabled = is_long_paths_enabled()
         if enabled is None:
             return CheckResult(
@@ -37,7 +46,7 @@ class LongPathsCheck(BaseCheck):
                 name=self.name,
                 category=self.category,
                 status=Status.INFO,
-                summary="Registry key unavailable (non-Windows or restricted access)",
+                summary="Registry key unavailable or access restricted",
             )
         if enabled:
             return CheckResult(

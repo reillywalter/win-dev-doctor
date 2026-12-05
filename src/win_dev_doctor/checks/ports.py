@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 import psutil
 
@@ -60,6 +62,18 @@ def _describe_pid(pid: int) -> tuple[str, str, str]:
         return ("<unknown>", "", "")
 
 
+def _own_process_connections() -> list[SimpleNamespace]:
+    """Return current-process sockets when global socket enumeration is denied."""
+    try:
+        connections = psutil.Process(os.getpid()).net_connections(kind="tcp")
+    except (psutil.AccessDenied, psutil.NoSuchProcess, OSError):
+        return []
+    return [
+        SimpleNamespace(status=conn.status, laddr=conn.laddr, pid=os.getpid())
+        for conn in connections
+    ]
+
+
 def list_listening_ports(
     *,
     dev_only: bool = False,
@@ -72,7 +86,9 @@ def list_listening_ports(
     try:
         connections = psutil.net_connections(kind="tcp")
     except psutil.AccessDenied:
-        return []
+        # macOS and some restricted Windows accounts cannot enumerate all PIDs.
+        # At least report sockets owned by the current process instead of nothing.
+        connections = _own_process_connections()
 
     for conn in connections:
         if conn.status != psutil.CONN_LISTEN or not conn.laddr:

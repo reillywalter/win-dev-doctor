@@ -6,6 +6,7 @@ from win_dev_doctor.models import Status
 
 def _run(monkeypatch, exclusions, folders):
     reason = "" if exclusions is not None else "Could not read Defender exclusions"
+    monkeypatch.setattr(defender.sys, "platform", "win32")
     monkeypatch.setattr(defender, "_read_exclusions", lambda: (exclusions, reason))
     monkeypatch.setattr(defender, "_dev_folders", lambda: folders)
     return defender.DefenderExclusionsCheck().run()
@@ -35,3 +36,15 @@ def test_unreadable_exclusions_is_info(monkeypatch):
 def test_no_dev_folders_is_info(monkeypatch):
     result = _run(monkeypatch, [], [])
     assert result.status == Status.INFO
+
+
+def test_non_windows_skips_without_calling_powershell(monkeypatch):
+    monkeypatch.setattr(defender.sys, "platform", "linux")
+
+    def fail_if_called():
+        raise AssertionError("Defender should not be queried off Windows")
+
+    monkeypatch.setattr(defender, "_read_exclusions", fail_if_called)
+    result = defender.DefenderExclusionsCheck().run()
+    assert result.status == Status.INFO
+    assert result.summary == "Skipped (Windows-only)"

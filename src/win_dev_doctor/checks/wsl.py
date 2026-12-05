@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 
 from win_dev_doctor.models import BaseCheck, CheckResult, Status
 
@@ -42,6 +43,15 @@ class WslCheck(BaseCheck):
     order = 50
 
     def run(self) -> CheckResult:
+        if sys.platform != "win32":
+            return CheckResult(
+                check_id=self.id,
+                name=self.name,
+                category=self.category,
+                status=Status.INFO,
+                summary="Skipped (Windows-only)",
+            )
+
         distros = list_wsl_distros()
         if distros is None:
             return CheckResult(

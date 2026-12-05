@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ntpath
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 from win_dev_doctor.models import BaseCheck, CheckResult, Status
@@ -59,16 +61,26 @@ def _dev_folders() -> list[Path]:
     return [home / name for name in _DEV_FOLDER_NAMES if (home / name).is_dir()]
 
 
-def _norm(path: str | Path) -> str:
-    return os.path.normcase(os.path.normpath(str(path)))
+def _looks_windows_path(value: str) -> bool:
+    drive_path = len(value) >= 3 and value[1] == ":" and value[2] in "\\/" and value[0].isalpha()
+    return drive_path or value.startswith("\\\\")
+
+
+def _norm(path: str | Path, *, windows: bool = False) -> str:
+    raw = str(path)
+    if windows or _looks_windows_path(raw):
+        return ntpath.normcase(ntpath.normpath(raw))
+    return os.path.normcase(os.path.normpath(raw))
 
 
 def _is_excluded(folder: Path, exclusions: list[str]) -> bool:
     """True if the folder, or one of its parents, is on the exclusion list."""
-    target = _norm(folder)
     for exclusion in exclusions:
-        base = _norm(exclusion).rstrip(os.sep) + os.sep
-        if target + os.sep == base or target.startswith(base):
+        windows = _looks_windows_path(str(folder)) or _looks_windows_path(exclusion)
+        separator = "\\" if windows else os.sep
+        target = _norm(folder, windows=windows)
+        base = _norm(exclusion, windows=windows).rstrip("\\/") + separator
+        if target + separator == base or target.startswith(base):
             return True
     return False
 
@@ -81,6 +93,15 @@ class DefenderExclusionsCheck(BaseCheck):
     order = 80
 
     def run(self) -> CheckResult:
+        if sys.platform != "win32":
+            return CheckResult(
+                check_id=self.id,
+                name=self.name,
+                category=self.category,
+                status=Status.INFO,
+                summary="Skipped (Windows-only)",
+            )
+
         exclusions, reason = _read_exclusions()
         if exclusions is None:
             return CheckResult(
