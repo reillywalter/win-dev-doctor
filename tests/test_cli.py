@@ -57,6 +57,70 @@ def test_check_strict_exit_code(monkeypatch, json_out: bool, status: Status, exp
         assert json.loads(strict_result.stdout) == [finding.to_dict()]
 
 
+@pytest.mark.parametrize("flag", ["--quiet", "-q"])
+def test_check_quiet(monkeypatch, flag: str) -> None:
+    python = CheckResult(
+        check_id="python",
+        name="Python Check",
+        category="test",
+        status=Status.OK,
+        summary="Python is installed",
+    )
+
+    git = CheckResult(
+        check_id="git",
+        name="Git Check",
+        category="test",
+        status=Status.WARN,
+        summary="Git configuration needs attention",
+    )
+
+    node = CheckResult(
+        check_id="node",
+        name="Node Check",
+        category="test",
+        status=Status.INFO,
+        summary="No version manager found",
+    )
+
+    docker = CheckResult(
+        check_id="docker",
+        name="Docker Check",
+        category="test",
+        status=Status.FAIL,
+        summary="Docker is unavailable",
+    )
+
+    checks = [
+        SimpleNamespace(run=lambda: python),
+        SimpleNamespace(run=lambda: git),
+        SimpleNamespace(run=lambda: node),
+        SimpleNamespace(run=lambda: docker),
+    ]
+
+    monkeypatch.setattr(
+        "win_dev_doctor.cli.discover_checks",
+        lambda selected: checks,
+    )
+
+    result = runner.invoke(app, ["check", flag])
+
+    assert result.exit_code == 1
+    assert "Python Check" not in result.stdout
+    assert "Node Check" not in result.stdout
+    assert "Git Check" in result.stdout
+    assert "Docker Check" in result.stdout
+
+    assert "Summary: 1 ok, 1 info, 1 warn, 1 fail" in result.stdout
+    normal_result = runner.invoke(app, ["check"])
+
+    assert normal_result.exit_code == 1
+    assert "Python Check" in normal_result.stdout
+    assert "Node Check" in normal_result.stdout
+    assert "Git Check" in normal_result.stdout
+    assert "Docker Check" in normal_result.stdout
+
+
 def test_path_json() -> None:
     result = runner.invoke(app, ["path", "--json"])
     assert result.exit_code == 0

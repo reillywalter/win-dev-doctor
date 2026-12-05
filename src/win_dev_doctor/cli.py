@@ -73,6 +73,10 @@ def check(
         bool,
         typer.Option("--verbose", "-v", help="Show detailed findings and fix hints."),
     ] = False,
+    quiet: Annotated[
+        bool,
+        typer.Option("--quiet", "-q", help="Show only warnings and failures."),
+    ] = False,
     json_out: Annotated[
         bool,
         typer.Option("--json", help="Emit machine-readable JSON output."),
@@ -105,6 +109,8 @@ def check(
     table.add_column("Summary")
 
     for res in results:
+        if quiet and res.status not in (Status.WARN, Status.FAIL):
+            continue
         table.add_row(STATUS_BADGE[res.status], res.name, res.summary)
 
     console.print(table)
