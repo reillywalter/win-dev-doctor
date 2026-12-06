@@ -155,6 +155,12 @@ def test_version_command() -> None:
     assert result.stdout.strip() == f"win-dev-doctor {__version__}"
 
 
+def test_version_short() -> None:
+    result = runner.invoke(app, ["version", "--short"])
+    assert result.exit_code == 0
+    assert result.stdout.strip() == __version__
+
+
 def test_version_verbose_shows_diagnostic_details(monkeypatch) -> None:
     monkeypatch.setattr("win_dev_doctor.cli.discover_checks", lambda: [object(), object()])
     result = runner.invoke(app, ["version", "--verbose"])

@@ -88,8 +88,15 @@ def version(
         bool,
         typer.Option("--verbose", "-v", help="Show Python, platform, and discovered check count."),
     ] = False,
+    short: Annotated[
+        bool,
+        typer.Option("--short", help="Show only the bare semantic version string."),
+    ] = False,
 ) -> None:
     """Show the win-dev-doctor version and optional diagnostic details."""
+    if short:
+        console.print(__version__)
+        return
     console.print(f"win-dev-doctor {__version__}")
     if verbose:
         console.print(f"Python: {platform.python_version()}")
