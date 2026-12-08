@@ -188,6 +188,15 @@ Or if `wdd` is already installed globally (`uv tool install win-dev-doctor`):
 | `gomodcache` | disk | Location and size of the module cache reported by `go env GOMODCACHE` |
 | `defender` | performance | Windows Defender exclusions for common dev folders |
 
+## Contributing Quickstart
+
+```powershell
+git clone https://github.com/reillywalter/win-dev-doctor.git
+cd win-dev-doctor
+uv sync --extra dev
+uv run pytest -q
+```
+
 ## Contributing (1 File = 1 Check)
 
 Want to add a check for MSVC Build Tools, Docker/WSL2 memory limits, OpenSSH Agent, Scoop, or VS Code?
