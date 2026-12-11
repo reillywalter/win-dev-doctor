@@ -163,6 +163,10 @@ def check(
             help="Comma-separated list of check IDs to run (e.g. path,long-paths,git).",
         ),
     ] = None,
+    category: Annotated[
+        str | None,
+        typer.Option("--category", "-c", help="Only run checks in this category (e.g. toolchain, windows)."),
+    ] = None,
     verbose: Annotated[
         bool,
         typer.Option("--verbose", "-v", help="Show detailed findings and fix hints."),
@@ -213,6 +217,9 @@ def check(
     output = Console(color_system=None) if no_color or plain else console
     selected = only.split(",") if only else None
     checks = discover_checks(selected)
+    if category is not None:
+        wanted = category.strip().lower()
+        checks = [chk for chk in checks if chk.category.lower() == wanted]
     if not checks:
         output.print("[red]No matching checks found.[/red] Run `wdd list` to see available IDs.")
         raise typer.Exit(code=1)
