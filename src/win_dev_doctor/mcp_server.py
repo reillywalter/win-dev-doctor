@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Callable
+from dataclasses import replace
+from time import perf_counter
 from typing import Any, TextIO
 
 from win_dev_doctor import __version__
@@ -11,6 +14,7 @@ from win_dev_doctor.checks.caches import clean_cache_dir, format_bytes, scan_cac
 from win_dev_doctor.checks.path_health import inspect_path
 from win_dev_doctor.checks.ports import kill_port, list_listening_ports
 from win_dev_doctor.fixer import apply_fixes
+from win_dev_doctor.mcp_setup import CLIENTS, configure_client
 from win_dev_doctor.registry import discover_checks
 from win_dev_doctor.reporter import render_html_report, render_markdown_report
 
@@ -198,6 +202,23 @@ MCP_TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "setup_mcp_client",
+        "title": "Preview or register win-dev-doctor in an MCP client",
+        "annotations": {"readOnlyHint": False, "destructiveHint": True},
+        "description": (
+            "Preview MCP client registration by default. Set dry_run to false to apply with a backup."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "client": {"type": "string", "enum": list(CLIENTS)},
+                "runner": {"type": "string", "enum": ["uvx", "wdd"], "default": "uvx"},
+                "dry_run": {"type": "boolean", "default": True},
+            },
+            "required": ["client"],
+        },
+    },
 ]
 
 
@@ -206,7 +227,12 @@ def _text_result(payload: Any, *, is_error: bool = False) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": text}], "isError": is_error}
 
 
-def call_mcp_tool(name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+def call_mcp_tool(
+    name: str,
+    arguments: dict[str, Any] | None = None,
+    *,
+    on_progress: Callable[[int, int], None] | None = None,
+) -> dict[str, Any]:
     """Execute a win-dev-doctor MCP tool and return an MCP CallToolResult dict."""
     args = arguments or {}
 
@@ -216,7 +242,15 @@ def call_mcp_tool(name: str, arguments: dict[str, Any] | None = None) -> dict[st
         checks = discover_checks(selected)
         if not checks:
             return _text_result("No matching checks found.", is_error=True)
-        return _text_result([c.run().to_dict() for c in checks])
+        results = []
+        for completed, check in enumerate(checks, start=1):
+            started = perf_counter()
+            result = check.run()
+            duration = round((perf_counter() - started) * 1000, 2)
+            results.append(replace(result, duration_ms=duration).to_dict())
+            if on_progress is not None:
+                on_progress(completed, len(checks))
+        return _text_result(results)
 
     if name == "inspect_path":
         report = inspect_path()
@@ -361,10 +395,33 @@ def call_mcp_tool(name: str, arguments: dict[str, Any] | None = None) -> dict[st
             return _text_result(payload)
         return _text_result(rendered)
 
+    if name == "setup_mcp_client":
+        client = args.get("client")
+        runner = args.get("runner", "uvx")
+        dry_run = args.get("dry_run", True)
+        if not isinstance(client, str) or client not in CLIENTS:
+            return _text_result("Choose a supported MCP client.", is_error=True)
+        if runner not in ("uvx", "wdd") or not isinstance(dry_run, bool):
+            return _text_result("Choose runner 'uvx' or 'wdd' and a boolean dry_run value.", is_error=True)
+        action = configure_client(client, use_uvx=runner == "uvx", dry_run=dry_run)
+        return _text_result(
+            {
+                "client": action.client_id,
+                "path": str(action.config_path),
+                "dry_run": dry_run,
+                "status": action.status,
+                "backup_path": str(action.backup_path) if action.backup_path is not None else None,
+                "error": action.error,
+            },
+            is_error=action.status == "error",
+        )
+
     return _text_result(f"Unknown tool: {name}", is_error=True)
 
 
-def handle_jsonrpc_message(msg: dict[str, Any]) -> dict[str, Any] | None:
+def handle_jsonrpc_message(
+    msg: dict[str, Any], *, notify: Callable[[dict[str, Any]], None] | None = None
+) -> dict[str, Any] | None:
     """Process a single JSON-RPC 2.0 MCP message. Returns response dict or None for notifications."""
     msg_id = msg.get("id")
     method = msg.get("method", "")
@@ -458,8 +515,20 @@ def handle_jsonrpc_message(msg: dict[str, Any]) -> dict[str, Any] | None:
     if method == "tools/call":
         tool_name = str(params.get("name", ""))
         tool_args = params.get("arguments") or {}
+        metadata = params.get("_meta")
+        token = metadata.get("progressToken") if isinstance(metadata, dict) else None
         try:
-            result = call_mcp_tool(tool_name, tool_args)
+            if tool_name == "run_health_check" and notify is not None and type(token) in (str, int):
+                def progress(completed: int, total: int) -> None:
+                    notify({
+                        "jsonrpc": "2.0",
+                        "method": "notifications/progress",
+                        "params": {"progressToken": token, "progress": completed, "total": total},
+                    })
+
+                result = call_mcp_tool(tool_name, tool_args, on_progress=progress)
+            else:
+                result = call_mcp_tool(tool_name, tool_args)
             return {"jsonrpc": "2.0", "id": msg_id, "result": result}
         except Exception as exc:  # pragma: no cover
             return {"jsonrpc": "2.0", "id": msg_id, "result": _text_result(str(exc), is_error=True)}
@@ -476,6 +545,10 @@ def serve_stdio(stdin: TextIO | None = None, stdout: TextIO | None = None) -> No
     in_stream = sys.stdin if stdin is None else stdin
     out_stream = sys.stdout if stdout is None else stdout
 
+    def send(message: dict[str, Any]) -> None:
+        out_stream.write(json.dumps(message) + "\n")
+        out_stream.flush()
+
     for raw_line in in_stream:
         line = raw_line.strip().lstrip("\ufeff")
         if not line:
@@ -488,16 +561,14 @@ def serve_stdio(stdin: TextIO | None = None, stdout: TextIO | None = None) -> No
                 "id": None,
                 "error": {"code": -32700, "message": f"Parse error: {exc}"},
             }
-            out_stream.write(json.dumps(err) + "\n")
-            out_stream.flush()
+            send(err)
             continue
 
         if not isinstance(msg, dict):
             continue
-        response = handle_jsonrpc_message(msg)
+        response = handle_jsonrpc_message(msg, notify=send)
         if response is not None:
-            out_stream.write(json.dumps(response) + "\n")
-            out_stream.flush()
+            send(response)
 
 
 def serve_http(host: str = "127.0.0.1", port: int = 8765) -> None:
