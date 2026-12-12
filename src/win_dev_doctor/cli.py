@@ -6,6 +6,9 @@ import json
 import platform
 import shutil
 import time
+from concurrent.futures import ThreadPoolExecutor
+from enum import Enum
+from functools import partial
 from pathlib import Path
 from typing import Annotated
 
@@ -16,6 +19,7 @@ from rich.live import Live
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
+from typer.completion import get_completion_script
 
 from win_dev_doctor import __version__
 from win_dev_doctor.check_diff import read_statuses, status_change
@@ -30,9 +34,10 @@ from win_dev_doctor.checks.ports import (
     list_named_processes,
     stop_named_processes,
 )
+from win_dev_doctor.docker_ports import DockerBinding, containers_for_port, list_docker_bindings
 from win_dev_doctor.fixer import apply_fixes, rollback_last_fix
 from win_dev_doctor.mcp_setup import CLIENTS, configure_client, detect_installed_clients, registration_status
-from win_dev_doctor.models import CheckResult, Status
+from win_dev_doctor.models import BaseCheck, CheckResult, Status
 from win_dev_doctor.path_snapshot import collect_path_snapshot, diff_snapshot, export_snapshot
 from win_dev_doctor.project_config import ProjectConfig, load_project_config
 from win_dev_doctor.registry import discover_checks
@@ -75,6 +80,34 @@ def _project_settings() -> ProjectConfig:
         return load_project_config()
     except (OSError, ValueError) as exc:
         raise typer.BadParameter(f"Invalid win-dev-doctor project configuration: {exc}") from exc
+
+
+class CompletionShell(str, Enum):
+    powershell = "powershell"
+    pwsh = "pwsh"
+    bash = "bash"
+
+
+@app.command()
+def completion(
+    shell: Annotated[CompletionShell, typer.Argument(help="Shell to generate completion for.")],
+) -> None:
+    """Print shell completion for Windows PowerShell, PowerShell 7, or Git Bash."""
+    template = "powershell" if shell is CompletionShell.pwsh else shell.value
+    typer.echo(get_completion_script(prog_name="wdd", complete_var="_WDD_COMPLETE", shell=template))
+
+
+def _timed_check(check: BaseCheck, *, isolate_failure: bool = False) -> tuple[CheckResult, float]:
+    started = time.perf_counter()
+    try:
+        result = check.run()
+    except Exception as error:
+        if not isolate_failure:
+            raise
+        result = CheckResult(
+            check.id, check.name, check.category, Status.FAIL, f"Check raised {type(error).__name__}"
+        )
+    return result, round((time.perf_counter() - started) * 1000, 2)
 
 
 def _sort_check_pairs(
@@ -211,6 +244,10 @@ def check(
             "--strict", "--fail-on-warn", help="Exit with code 1 if any check warns or fails."
         ),
     ] = False,
+    deep: Annotated[
+        bool,
+        typer.Option("--deep", help="Include additional checks, such as the Windows application crash log."),
+    ] = False,
     no_color: Annotated[
         bool,
         typer.Option("--no-color", help="Disable ANSI colors and styling for plain-text logs."),
@@ -230,6 +267,10 @@ def check(
     summary_only: Annotated[
         bool,
         typer.Option("--summary-only", help="Print only the final ok/info/warn/fail summary line."),
+    ] = False,
+    parallel: Annotated[
+        bool,
+        typer.Option("--parallel", help="Run up to four checks concurrently; keep the same result order."),
     ] = False,
 ) -> None:
     """Run all Windows developer health checks."""
@@ -258,7 +299,7 @@ def check(
     output = Console(color_system=None) if no_color or plain else console
     config = _project_settings()
     selected = only.split(",") if only else config.checks
-    checks = discover_checks(selected)
+    checks = discover_checks(selected, include_deep=True) if deep else discover_checks(selected)
     if not only and config.ignore:
         checks = [check for check in checks if check.id.lower() not in config.ignore]
     for check in checks:
@@ -270,11 +311,11 @@ def check(
         output.print("[red]No matching checks found.[/red] Run `wdd list` to see available IDs.")
         raise typer.Exit(code=1)
 
-    pairs: list[tuple[CheckResult, float]] = []
-    for chk in checks:
-        t0 = time.perf_counter()
-        res = chk.run()
-        pairs.append((res, round((time.perf_counter() - t0) * 1000, 2)))
+    if parallel:
+        with ThreadPoolExecutor(max_workers=min(4, len(checks))) as executor:
+            pairs = list(executor.map(partial(_timed_check, isolate_failure=True), checks))
+    else:
+        pairs = [_timed_check(check) for check in checks]
 
     pairs = _sort_check_pairs(pairs, sort_mode)
     results = [res for res, _ in pairs]
@@ -405,7 +446,14 @@ def list_checks(
     console.print(table)
 
 
-def _build_ports_table(entries: list, *, all_ports: bool, port: int | None, verbose: bool = False) -> Table:
+def _build_ports_table(
+    entries: list,
+    *,
+    all_ports: bool,
+    port: int | None,
+    docker_bindings: list[DockerBinding] | None = None,
+    verbose: bool = False,
+) -> Table:
     title = "Listening TCP Ports" if all_ports or port else "Listening Dev Ports (use --all for all)"
     table = Table(title=title, expand=True)
     table.add_column("Port", style="bold cyan", justify="right", no_wrap=True)
@@ -413,14 +461,17 @@ def _build_ports_table(entries: list, *, all_ports: bool, port: int | None, verb
     table.add_column("PID", justify="right", no_wrap=True)
     table.add_column("Process", style="bold")
     table.add_column("Executable", overflow="fold")
+    if docker_bindings is not None:
+        table.add_column("Docker container")
     if verbose:
         table.add_column("Command preview", overflow="fold")
     for e in entries:
-        row = [str(e.port), e.address, str(e.pid), e.process_name, e.exe or "-"]
+        row: list[str | Text] = [str(e.port), e.address, str(e.pid), e.process_name, e.exe or "-"]
+        if docker_bindings is not None:
+            row.append(", ".join(containers_for_port(e, docker_bindings)) or "-")
         if verbose:
-            table.add_row(*row, Text(e.command_preview or "-"))
-        else:
-            table.add_row(*row)
+            row.append(Text(e.command_preview or "-"))
+        table.add_row(*row)
     return table
 
 
@@ -450,6 +501,10 @@ def ports(
         bool,
         typer.Option("--count", help="Print only the number of listening ports found."),
     ] = False,
+    docker: Annotated[
+        bool,
+        typer.Option("--docker", help="Identify published TCP ports in the local Docker context."),
+    ] = False,
     verbose: Annotated[
         bool,
         typer.Option("--verbose", "-v", help="Show a short command preview for the listening process."),
@@ -471,7 +526,14 @@ def ports(
                 while True:
                     entries = list_listening_ports(dev_only=dev_only, port_filter=port, **options)
                     if entries:
-                        table = _build_ports_table(entries, all_ports=all_ports, port=port, verbose=verbose)
+                        bindings = list_docker_bindings() if docker else None
+                        table = _build_ports_table(
+                            entries,
+                            all_ports=all_ports,
+                            port=port,
+                            docker_bindings=bindings,
+                            verbose=verbose,
+                        )
                         live.update(table)
                     else:
                         scope = (
@@ -495,6 +557,9 @@ def ports(
         typer.echo(len(entries))
         return
 
+    bindings = None
+    if docker:
+        bindings = list_docker_bindings() if entries else []
     if json_out:
         payload = [
             {
@@ -504,6 +569,7 @@ def ports(
                 "process": e.process_name,
                 "exe": e.exe,
                 "cmdline": e.command_preview,
+                **({"docker_containers": containers_for_port(e, bindings)} if bindings is not None else {}),
             }
             for e in entries
         ]
@@ -517,7 +583,11 @@ def ports(
             console.print("Tip: pass `--all` to inspect every listening TCP port.")
         return
 
-    console.print(_build_ports_table(entries, all_ports=all_ports, port=port, verbose=verbose))
+    console.print(
+        _build_ports_table(
+            entries, all_ports=all_ports, port=port, docker_bindings=bindings, verbose=verbose
+        )
+    )
 
 
 @app.command()
