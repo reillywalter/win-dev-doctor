@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 from dataclasses import dataclass
 from types import SimpleNamespace
 
@@ -29,6 +31,8 @@ COMMON_DEV_PORTS: frozenset[int] = frozenset(
         27017,
     }
 )
+_COMMAND_PREVIEW_LIMIT = 120
+_SENSITIVE_OPTIONS = {"password", "token", "secret", "api-key", "apikey", "authorization"}
 
 
 @dataclass(slots=True)
@@ -41,11 +45,83 @@ class PortEntry:
     process_name: str
     exe: str
     cmdline: str
+    command_preview: str = ""
 
 
-def _describe_pid(pid: int) -> tuple[str, str, str]:
+@dataclass(frozen=True, slots=True)
+class NamedProcess:
+    pid: int
+    name: str
+    created: float
+
+
+def list_named_processes(name: str) -> list[NamedProcess]:
+    """Take a snapshot of processes with an exact executable name."""
+    windows = sys.platform == "win32"
+    wanted = name.casefold().removesuffix(".exe") if windows else name
+    matches = []
+    for process in psutil.process_iter(["name", "create_time"]):
+        if process.pid <= 4 or process.pid == os.getpid():
+            continue
+        info = process.info
+        actual, created = info.get("name"), info.get("create_time")
+        if not actual or created is None:
+            continue
+        candidate = actual.casefold().removesuffix(".exe") if windows else actual
+        if candidate == wanted:
+            matches.append(NamedProcess(process.pid, actual, created))
+    return sorted(matches, key=lambda item: item.pid)
+
+
+def stop_named_processes(
+    matches: list[NamedProcess], *, force: bool = False
+) -> tuple[list[NamedProcess], list[str]]:
+    """Stop only the process instances shown in the preview."""
+    stopped, errors = [], []
+    for item in matches:
+        if item.pid <= 4 or item.pid == os.getpid():
+            errors.append(f"Refused to stop protected PID {item.pid}")
+            continue
+        try:
+            process = psutil.Process(item.pid)
+            if process.create_time() != item.created:
+                errors.append(f"PID {item.pid} changed since preview")
+                continue
+            if force:
+                process.kill()
+            else:
+                process.terminate()
+            process.wait(timeout=3)
+            stopped.append(item)
+        except psutil.NoSuchProcess:
+            continue
+        except (psutil.AccessDenied, psutil.TimeoutExpired, OSError) as exc:
+            errors.append(f"PID {item.pid} ({item.name}): {exc}")
+    return stopped, errors
+
+
+def _command_preview(arguments: list[str]) -> str:
+    visible = []
+    redact_next = False
+    for arg in arguments:
+        if redact_next:
+            visible.append("<redacted>")
+            redact_next = False
+            continue
+        name, separator, _ = arg.partition("=")
+        key = name.lstrip("-").casefold().replace("_", "-")
+        if key in _SENSITIVE_OPTIONS and separator:
+            visible.append(f"{name}{separator}<redacted>")
+        else:
+            visible.append(arg)
+            redact_next = name.startswith("-") and key in _SENSITIVE_OPTIONS
+    text = subprocess.list2cmdline(visible)
+    return text if len(text) <= _COMMAND_PREVIEW_LIMIT else text[: _COMMAND_PREVIEW_LIMIT - 1] + "…"
+
+
+def _describe_pid(pid: int) -> tuple[str, str, str, str]:
     if pid <= 0:
-        return ("System", "", "")
+        return ("System", "", "", "")
     try:
         proc = psutil.Process(pid)
         name = proc.name()
@@ -54,12 +130,12 @@ def _describe_pid(pid: int) -> tuple[str, str, str]:
         except (psutil.AccessDenied, psutil.NoSuchProcess, OSError):
             exe = ""
         try:
-            cmdline = " ".join(proc.cmdline())
+            arguments = proc.cmdline()
         except (psutil.AccessDenied, psutil.NoSuchProcess, OSError):
-            cmdline = ""
-        return (name, exe, cmdline)
+            arguments = []
+        return (name, exe, " ".join(arguments), _command_preview(arguments))
     except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
-        return ("<unknown>", "", "")
+        return ("<unknown>", "", "", "")
 
 
 def _own_process_connections() -> list[SimpleNamespace]:
@@ -107,7 +183,7 @@ def list_listening_ports(
             continue
         seen.add(key)
 
-        name, exe, cmdline = _describe_pid(pid)
+        name, exe, cmdline, command_preview = _describe_pid(pid)
         entries.append(
             PortEntry(
                 port=port,
@@ -116,6 +192,7 @@ def list_listening_ports(
                 process_name=name,
                 exe=exe,
                 cmdline=cmdline,
+                command_preview=command_preview,
             )
         )
 
