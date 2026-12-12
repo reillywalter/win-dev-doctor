@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import io
 import json
+from types import SimpleNamespace
 
 import pytest
 
+from win_dev_doctor import mcp_server, mcp_setup
 from win_dev_doctor.mcp_server import handle_jsonrpc_message, serve_stdio
+from win_dev_doctor.models import CheckResult, Status
 
 
 def test_mcp_initialize_and_tools_list() -> None:
@@ -37,6 +40,7 @@ def test_mcp_initialize_and_tools_list() -> None:
         "kill_port",
         "scan_caches",
         "clean_caches",
+        "setup_mcp_client",
     }.issubset(tool_names)
 
 
@@ -86,6 +90,7 @@ def test_mcp_tools_call_run_health_check_and_inspect_path() -> None:
     assert resp["result"]["isError"] is False
     payload = json.loads(resp["result"]["content"][0]["text"])
     assert [item["id"] for item in payload] == ["path", "env"]
+    assert all(item["duration_ms"] >= 0 for item in payload)
 
     path_resp = handle_jsonrpc_message(
         {
@@ -115,6 +120,41 @@ def test_mcp_stdio_loop() -> None:
     assert len(lines) == 2
     assert lines[0] == {"jsonrpc": "2.0", "id": 10, "result": {}}
     assert lines[1]["error"]["code"] == -32601
+
+
+def test_health_checks_report_progress_and_durations(monkeypatch) -> None:
+    first = CheckResult("first", "First", "test", Status.OK, "Complete")
+    second = CheckResult("second", "Second", "test", Status.OK, "Complete")
+    checks = [SimpleNamespace(run=lambda: first), SimpleNamespace(run=lambda: second)]
+    monkeypatch.setattr("win_dev_doctor.mcp_server.discover_checks", lambda selected: checks)
+    clock = iter([1.0, 1.0025, 2.0, 2.01])
+    monkeypatch.setattr("win_dev_doctor.mcp_server.perf_counter", lambda: next(clock))
+    request = {
+        "jsonrpc": "2.0", "id": 30, "method": "tools/call",
+        "params": {"name": "run_health_check", "_meta": {"progressToken": "check-30"}},
+    }
+    stdout = io.StringIO()
+    serve_stdio(io.StringIO(json.dumps(request) + "\n"), stdout)
+    progress1, progress2, response = [json.loads(line) for line in stdout.getvalue().splitlines()]
+    for count, notification in enumerate((progress1, progress2), start=1):
+        assert notification == {
+            "jsonrpc": "2.0", "method": "notifications/progress",
+            "params": {"progressToken": "check-30", "progress": count, "total": 2},
+        }
+    assert response["id"] == 30
+    result = json.loads(response["result"]["content"][0]["text"])
+    assert [item["duration_ms"] for item in result] == [2.5, 10.0]
+    assert first.duration_ms is None and second.duration_ms is None
+
+
+def test_no_progress_notification_without_token(monkeypatch) -> None:
+    check = SimpleNamespace(run=lambda: CheckResult("one", "One", "test", Status.OK, "Complete"))
+    monkeypatch.setattr("win_dev_doctor.mcp_server.discover_checks", lambda selected: [check])
+    request = {"jsonrpc": "2.0", "id": 31, "method": "tools/call", "params": {"name": "run_health_check"}}
+    stdout = io.StringIO()
+    serve_stdio(io.StringIO(json.dumps(request) + "\n"), stdout)
+    response, = stdout.getvalue().splitlines()
+    assert json.loads(response)["id"] == 31
 
 
 def test_mcp_preview_fixes_and_generate_report(tmp_path) -> None:
@@ -158,3 +198,41 @@ def test_mcp_tools_include_safety_annotations() -> None:
     assert by_name["preview_fixes"]["annotations"] == {"readOnlyHint": True, "destructiveHint": False}
     assert by_name["kill_port"]["annotations"] == {"readOnlyHint": False, "destructiveHint": True}
     assert by_name["clean_caches"]["annotations"] == {"readOnlyHint": False, "destructiveHint": True}
+
+
+def test_setup_mcp_tool_previews_until_apply_is_explicit(monkeypatch, tmp_path) -> None:
+    def configure(client_id, **options):
+        return mcp_setup.configure_client(client_id, cwd=tmp_path, **options)
+
+    monkeypatch.setattr(mcp_server, "configure_client", configure)
+    config = tmp_path / ".mcp.json"
+    config.write_text('{"mcpServers":{"existing":{"command":"example"}}}', encoding="utf-8")
+    original = config.read_text(encoding="utf-8")
+    preview = mcp_server.call_mcp_tool("setup_mcp_client", {"client": "claude-code"})
+    payload = json.loads(preview["content"][0]["text"])
+    assert not preview["isError"]
+    assert payload["status"] == "added"
+    assert payload["dry_run"] is True
+    assert payload["backup_path"] is None
+    assert config.read_text(encoding="utf-8") == original
+
+    applied = mcp_server.call_mcp_tool(
+        "setup_mcp_client", {"client": "claude-code", "runner": "wdd", "dry_run": False}
+    )
+    payload = json.loads(applied["content"][0]["text"])
+    assert not applied["isError"]
+    assert payload["dry_run"] is False
+    backup = config.with_suffix(".json.bak")
+    assert payload["backup_path"] == str(backup)
+    assert backup.read_text(encoding="utf-8") == original
+    assert json.loads(config.read_text(encoding="utf-8"))["mcpServers"] == {
+        "existing": {"command": "example"},
+        "win-dev-doctor": {"command": "wdd", "args": ["mcp"]},
+    }
+
+
+def test_setup_requires_supported_client_and_boolean_dry_run() -> None:
+    assert mcp_server.call_mcp_tool("setup_mcp_client", {"client": "unknown"})["isError"]
+    assert mcp_server.call_mcp_tool("setup_mcp_client", {"client": "claude-code", "dry_run": "false"})[
+        "isError"
+    ]

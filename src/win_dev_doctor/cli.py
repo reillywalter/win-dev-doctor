@@ -23,15 +23,27 @@ from win_dev_doctor.checks.caches import clean_cache_dir, format_bytes, scan_cac
 from win_dev_doctor.checks.dev_tools import DevToolsCheck
 from win_dev_doctor.checks.excluded_ports import ExcludedPortsCheck
 from win_dev_doctor.checks.path_health import inspect_path
-from win_dev_doctor.checks.ports import DevPortsCheck, kill_port, list_listening_ports
+from win_dev_doctor.checks.ports import (
+    DevPortsCheck,
+    kill_port,
+    list_listening_ports,
+    list_named_processes,
+    stop_named_processes,
+)
 from win_dev_doctor.fixer import apply_fixes, rollback_last_fix
 from win_dev_doctor.mcp_setup import CLIENTS, configure_client, detect_installed_clients, registration_status
 from win_dev_doctor.models import CheckResult, Status
 from win_dev_doctor.path_snapshot import collect_path_snapshot, diff_snapshot, export_snapshot
 from win_dev_doctor.project_config import ProjectConfig, load_project_config
 from win_dev_doctor.registry import discover_checks
-from win_dev_doctor.reporter import export_diagnostic_bundle, render_html_report, render_markdown_report
+from win_dev_doctor.reporter import (
+    export_diagnostic_bundle,
+    render_html_report,
+    render_markdown_report,
+    render_sarif_report,
+)
 from win_dev_doctor.schemas import REPORT_SCHEMA
+from win_dev_doctor.workspace_bloat import remove_workspace_cache, scan_workspace
 
 app = typer.Typer(
     name="wdd",
@@ -185,6 +197,14 @@ def check(
         bool,
         typer.Option("--json", help="Emit machine-readable JSON output."),
     ] = False,
+    report_format: Annotated[
+        str,
+        typer.Option("--format", help="Output format: table or sarif."),
+    ] = "table",
+    sarif_location: Annotated[
+        str | None,
+        typer.Option("--sarif-location", help="Repository-relative annotation file for SARIF results."),
+    ] = None,
     strict: Annotated[
         bool,
         typer.Option(
@@ -213,6 +233,21 @@ def check(
     ] = False,
 ) -> None:
     """Run all Windows developer health checks."""
+    format_mode = report_format.strip().lower()
+    if format_mode not in ("table", "sarif"):
+        raise typer.BadParameter("Choose table or sarif.", param_hint="--format")
+    if format_mode == "sarif" and json_out:
+        raise typer.BadParameter("Choose either --json or --format sarif.", param_hint="--format")
+    location = None
+    if sarif_location is not None:
+        if format_mode != "sarif":
+            raise typer.BadParameter("Requires --format sarif.", param_hint="--sarif-location")
+        location = Path(sarif_location.replace("\\", "/"))
+        if location.is_absolute() or location.drive or ".." in location.parts or not location.is_file():
+            raise typer.BadParameter(
+                "Use an existing repository-relative file.", param_hint="--sarif-location"
+            )
+
     sort_mode = sort_by.strip().lower()
     if sort_mode not in _VALID_SORT_MODES:
         raise typer.BadParameter(
@@ -246,6 +281,12 @@ def check(
     timings_ms = [ms for _, ms in pairs]
     counts = {s: sum(1 for r in results if r.status == s) for s in Status}
     failed = counts[Status.FAIL] > 0 or (strict and counts[Status.WARN] > 0)
+
+    if format_mode == "sarif":
+        typer.echo(render_sarif_report(results, location=location))
+        if strict and failed:
+            raise typer.Exit(code=1)
+        return
 
     if json_out:
         payload = []
@@ -364,7 +405,7 @@ def list_checks(
     console.print(table)
 
 
-def _build_ports_table(entries: list, *, all_ports: bool, port: int | None) -> Table:
+def _build_ports_table(entries: list, *, all_ports: bool, port: int | None, verbose: bool = False) -> Table:
     title = "Listening TCP Ports" if all_ports or port else "Listening Dev Ports (use --all for all)"
     table = Table(title=title, expand=True)
     table.add_column("Port", style="bold cyan", justify="right", no_wrap=True)
@@ -372,8 +413,14 @@ def _build_ports_table(entries: list, *, all_ports: bool, port: int | None) -> T
     table.add_column("PID", justify="right", no_wrap=True)
     table.add_column("Process", style="bold")
     table.add_column("Executable", overflow="fold")
+    if verbose:
+        table.add_column("Command preview", overflow="fold")
     for e in entries:
-        table.add_row(str(e.port), e.address, str(e.pid), e.process_name, e.exe or "-")
+        row = [str(e.port), e.address, str(e.pid), e.process_name, e.exe or "-"]
+        if verbose:
+            table.add_row(*row, Text(e.command_preview or "-"))
+        else:
+            table.add_row(*row)
     return table
 
 
@@ -403,6 +450,10 @@ def ports(
         bool,
         typer.Option("--count", help="Print only the number of listening ports found."),
     ] = False,
+    verbose: Annotated[
+        bool,
+        typer.Option("--verbose", "-v", help="Show a short command preview for the listening process."),
+    ] = False,
 ) -> None:
     """Inspect active listening TCP ports and owning processes."""
     dev_only = not all_ports and port is None
@@ -420,7 +471,8 @@ def ports(
                 while True:
                     entries = list_listening_ports(dev_only=dev_only, port_filter=port, **options)
                     if entries:
-                        live.update(_build_ports_table(entries, all_ports=all_ports, port=port))
+                        table = _build_ports_table(entries, all_ports=all_ports, port=port, verbose=verbose)
+                        live.update(table)
                     else:
                         scope = (
                             f"port {port}"
@@ -451,6 +503,7 @@ def ports(
                 "pid": e.pid,
                 "process": e.process_name,
                 "exe": e.exe,
+                "cmdline": e.command_preview,
             }
             for e in entries
         ]
@@ -464,15 +517,16 @@ def ports(
             console.print("Tip: pass `--all` to inspect every listening TCP port.")
         return
 
-    console.print(_build_ports_table(entries, all_ports=all_ports, port=port))
+    console.print(_build_ports_table(entries, all_ports=all_ports, port=port, verbose=verbose))
 
 
 @app.command()
 def kill(
     port: Annotated[
-        int,
+        int | None,
         typer.Argument(help="TCP port number whose listening process should be terminated."),
-    ],
+    ] = None,
+    name: Annotated[str | None, typer.Option("--name", help="Match an exact executable name.")] = None,
     force: Annotated[
         bool,
         typer.Option("--force", "-f", help="Force-kill immediately instead of graceful terminate."),
@@ -481,8 +535,35 @@ def kill(
         bool,
         typer.Option("--yes", "-y", help="Skip confirmation prompt."),
     ] = False,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="List matches without stopping them.")] = False,
 ) -> None:
-    """Terminate the process listening on a given TCP port."""
+    """Terminate a process by TCP port or exact executable name."""
+    if (port is None) == (name is None):
+        raise typer.BadParameter("Choose exactly one TCP port or --name.")
+    if name is not None:
+        executable = name.strip()
+        if not executable or any(char in executable for char in "\\/*?[]"):
+            raise typer.BadParameter("Choose an exact executable name.", param_hint="--name")
+        selected = list_named_processes(executable)
+        if not selected:
+            console.print("No matching processes found.")
+            return
+        preview = ", ".join(f"{item.name} (PID {item.pid})" for item in selected)
+        if dry_run:
+            console.print(Text(f"Would stop {preview}"))
+            return
+        if not yes and not typer.confirm(f"Stop {preview}?", default=False):
+            console.print("Aborted.")
+            return
+        stopped, errors = stop_named_processes(selected, force=force)
+        for item in stopped:
+            console.print(Text(f"Stopped {item.name} (PID {item.pid})"))
+        for error in errors:
+            console.print(Text(f"Error: {error}", style="red"))
+        if errors:
+            raise typer.Exit(code=1)
+        return
+
     matches = list_listening_ports(port_filter=port)
     if not matches:
         console.print(f"[yellow]Nothing is listening on port {port}.[/yellow]")
@@ -491,6 +572,9 @@ def kill(
     unique_procs = {(m.pid, m.process_name) for m in matches}
     proc_summary = ", ".join(f"{name} (PID {pid})" for pid, name in sorted(unique_procs))
 
+    if dry_run:
+        console.print(Text(f"Would stop {proc_summary} on port {port}"))
+        return
     if not yes:
         confirmed = typer.confirm(f"Kill {proc_summary} on port {port}?", default=True)
         if not confirmed:
@@ -602,6 +686,55 @@ def path_cmd(
         output.print("\n[bold]All PATH entries (in resolution order):[/bold]")
         for idx, entry in enumerate(report.entries, start=1):
             output.print(f"  {idx:>2}. {entry}")
+
+
+@app.command()
+def bloat(
+    workspace: Annotated[
+        Path, typer.Argument(help="Workspace root to scan.", file_okay=False, exists=True)
+    ] = Path("."),
+    older_than: Annotated[
+        int | None, typer.Option("--older-than", min=0, help="Minimum age in days.")
+    ] = None,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Preview matches without removing anything.")
+    ] = False,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Remove matching directories.")] = False,
+    json_out: Annotated[bool, typer.Option("--json", help="Emit JSON results.")] = False,
+) -> None:
+    """Find local build and dependency directories that use disk space."""
+    try:
+        caches = scan_workspace(workspace, older_than=older_than)
+    except OSError as exc:
+        raise typer.BadParameter(f"Unable to scan that workspace: {exc}") from exc
+
+    rows = []
+    for cache in caches:
+        row = {
+            "path": str(cache.path), "kind": cache.kind, "age_days": cache.age_days,
+            "size_bytes": cache.size_bytes, "status": "preview",
+        }
+        if yes and not dry_run:
+            try:
+                remove_workspace_cache(workspace, cache)
+                row["status"] = "removed"
+            except (OSError, ValueError) as exc:
+                row["status"] = "error"
+                row["error"] = str(exc)
+        rows.append(row)
+
+    if json_out:
+        typer.echo(json.dumps(rows, indent=2))
+    else:
+        table = Table("Directory", "Type", "Age", "Space", "Status", title="Workspace disk usage")
+        for row in rows:
+            table.add_row(
+                Text(row["path"]), row["kind"], f"{row['age_days']} d", format_bytes(row["size_bytes"]),
+                Text(row.get("error", row["status"])),
+            )
+        console.print(table if rows else "No matching workspace directories found.")
+    if any(row["status"] == "error" for row in rows):
+        raise typer.Exit(code=1)
 
 
 @app.command()
@@ -883,7 +1016,7 @@ def setup(
         typer.Option(
             "--client",
             "-c",
-            help="Comma-separated clients (claude-desktop, claude-code, cursor, vscode) or 'all'.",
+            help="Comma-separated clients (" + ", ".join(CLIENTS) + ") or 'all'.",
         ),
     ] = None,
     runner: Annotated[
@@ -906,7 +1039,7 @@ def setup(
         bool, typer.Option("--status", help="Inspect client registrations without changing any files.")
     ] = False,
 ) -> None:
-    """Register win-dev-doctor in Claude Desktop, Claude Code, Cursor, or VS Code MCP config."""
+    """Register win-dev-doctor in a supported client's MCP configuration."""
     mode = runner.strip().lower()
     if mode not in {"uvx", "wdd"}:
         console.print(f"[red]Invalid runner '{runner}'. Choose 'uvx' or 'wdd'.[/red]")

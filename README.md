@@ -102,6 +102,10 @@ the file to a JSON Schema (Draft 2020-12) validator. The same schema accepts
 both `wdd check --json` (including `--benchmark`) and `wdd path --json`
 (including `--all`).
 
+For SARIF 2.1.0 warnings and failures, run `wdd check --format sarif > wdd.sarif`.
+For GitHub code scanning annotations, add `--sarif-location` with an existing
+repository-relative file that owns the check, such as its checked-in workflow.
+
 Save a report before and after an environment change, then compare the two:
 
 ```powershell
@@ -209,6 +213,9 @@ In clients with a prompt picker, choose `troubleshoot-port` to identify a port's
 | Claude Code | `<project>\.mcp.json` | Per project |
 | Cursor | `%USERPROFILE%\.cursor\mcp.json` | Global |
 | VS Code | `<project>\.vscode\mcp.json` | Per project |
+| Windsurf | `%USERPROFILE%\.codeium\windsurf\mcp_config.json` | Global |
+| Zed | `%APPDATA%\Zed\settings.json` | Global |
+| Cline for VS Code | `%APPDATA%\Code\User\globalStorage\saoudrizwan.claude-dev\settings\cline_mcp_settings.json` | Global |
 
 `wdd setup` writes the server entry to these files automatically (with a `.bak` backup first). VS Code uses the `servers` key instead of `mcpServers`.
 
@@ -322,6 +329,14 @@ uvx --no-cache --from win-dev-doctor wdd check
 
 If you installed with `uv tool install win-dev-doctor`, update it with
 `uv tool upgrade win-dev-doctor` instead.
+
+**Windows Defender reports missing exclusions or an unreadable list**
+
+Run `wdd check --only defender --verbose` to see the development folders it
+checked. If the list is unreadable, check whether Microsoft Defender is the
+active antivirus. Reading its exclusions can require an administrator terminal.
+On managed devices, ask your security administrator about any performance issue
+and the applicable policy for development folders.
 
 ## Contributing Quickstart
 
