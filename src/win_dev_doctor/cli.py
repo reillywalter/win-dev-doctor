@@ -34,6 +34,7 @@ from win_dev_doctor.path_snapshot import collect_path_snapshot, diff_snapshot, e
 from win_dev_doctor.registry import discover_checks
 from win_dev_doctor.reporter import export_diagnostic_bundle, render_html_report, render_markdown_report
 from win_dev_doctor.schemas import REPORT_SCHEMA
+from win_dev_doctor.workspace_bloat import remove_workspace_cache, scan_workspace
 
 app = typer.Typer(
     name="wdd",
@@ -351,7 +352,7 @@ def list_checks(
     console.print(table)
 
 
-def _build_ports_table(entries: list, *, all_ports: bool, port: int | None) -> Table:
+def _build_ports_table(entries: list, *, all_ports: bool, port: int | None, verbose: bool = False) -> Table:
     title = "Listening TCP Ports" if all_ports or port else "Listening Dev Ports (use --all for all)"
     table = Table(title=title, expand=True)
     table.add_column("Port", style="bold cyan", justify="right", no_wrap=True)
@@ -359,8 +360,14 @@ def _build_ports_table(entries: list, *, all_ports: bool, port: int | None) -> T
     table.add_column("PID", justify="right", no_wrap=True)
     table.add_column("Process", style="bold")
     table.add_column("Executable", overflow="fold")
+    if verbose:
+        table.add_column("Command preview", overflow="fold")
     for e in entries:
-        table.add_row(str(e.port), e.address, str(e.pid), e.process_name, e.exe or "-")
+        row = [str(e.port), e.address, str(e.pid), e.process_name, e.exe or "-"]
+        if verbose:
+            table.add_row(*row, Text(e.command_preview or "-"))
+        else:
+            table.add_row(*row)
     return table
 
 
@@ -390,6 +397,10 @@ def ports(
         bool,
         typer.Option("--count", help="Print only the number of listening ports found."),
     ] = False,
+    verbose: Annotated[
+        bool,
+        typer.Option("--verbose", "-v", help="Show a short command preview for the listening process."),
+    ] = False,
 ) -> None:
     """Inspect active listening TCP ports and owning processes."""
     dev_only = not all_ports and port is None
@@ -405,7 +416,8 @@ def ports(
                 while True:
                     entries = list_listening_ports(dev_only=dev_only, port_filter=port)
                     if entries:
-                        live.update(_build_ports_table(entries, all_ports=all_ports, port=port))
+                        table = _build_ports_table(entries, all_ports=all_ports, port=port, verbose=verbose)
+                        live.update(table)
                     else:
                         scope = (
                             f"port {port}"
@@ -436,6 +448,7 @@ def ports(
                 "pid": e.pid,
                 "process": e.process_name,
                 "exe": e.exe,
+                "cmdline": e.command_preview,
             }
             for e in entries
         ]
@@ -449,7 +462,7 @@ def ports(
             console.print("Tip: pass `--all` to inspect every listening TCP port.")
         return
 
-    console.print(_build_ports_table(entries, all_ports=all_ports, port=port))
+    console.print(_build_ports_table(entries, all_ports=all_ports, port=port, verbose=verbose))
 
 
 @app.command()
@@ -618,6 +631,55 @@ def path_cmd(
         output.print("\n[bold]All PATH entries (in resolution order):[/bold]")
         for idx, entry in enumerate(report.entries, start=1):
             output.print(f"  {idx:>2}. {entry}")
+
+
+@app.command()
+def bloat(
+    workspace: Annotated[
+        Path, typer.Argument(help="Workspace root to scan.", file_okay=False, exists=True)
+    ] = Path("."),
+    older_than: Annotated[
+        int | None, typer.Option("--older-than", min=0, help="Minimum age in days.")
+    ] = None,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Preview matches without removing anything.")
+    ] = False,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Remove matching directories.")] = False,
+    json_out: Annotated[bool, typer.Option("--json", help="Emit JSON results.")] = False,
+) -> None:
+    """Find local build and dependency directories that use disk space."""
+    try:
+        caches = scan_workspace(workspace, older_than=older_than)
+    except OSError as exc:
+        raise typer.BadParameter(f"Unable to scan that workspace: {exc}") from exc
+
+    rows = []
+    for cache in caches:
+        row = {
+            "path": str(cache.path), "kind": cache.kind, "age_days": cache.age_days,
+            "size_bytes": cache.size_bytes, "status": "preview",
+        }
+        if yes and not dry_run:
+            try:
+                remove_workspace_cache(workspace, cache)
+                row["status"] = "removed"
+            except (OSError, ValueError) as exc:
+                row["status"] = "error"
+                row["error"] = str(exc)
+        rows.append(row)
+
+    if json_out:
+        typer.echo(json.dumps(rows, indent=2))
+    else:
+        table = Table("Directory", "Type", "Age", "Space", "Status", title="Workspace disk usage")
+        for row in rows:
+            table.add_row(
+                Text(row["path"]), row["kind"], f"{row['age_days']} d", format_bytes(row["size_bytes"]),
+                Text(row.get("error", row["status"])),
+            )
+        console.print(table if rows else "No matching workspace directories found.")
+    if any(row["status"] == "error" for row in rows):
+        raise typer.Exit(code=1)
 
 
 @app.command()
