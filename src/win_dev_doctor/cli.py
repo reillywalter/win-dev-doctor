@@ -22,6 +22,7 @@ from win_dev_doctor.check_diff import read_statuses, status_change
 from win_dev_doctor.checks.caches import clean_cache_dir, format_bytes, scan_caches
 from win_dev_doctor.checks.path_health import inspect_path
 from win_dev_doctor.checks.ports import kill_port, list_listening_ports
+from win_dev_doctor.docker_ports import DockerBinding, containers_for_port, list_docker_bindings
 from win_dev_doctor.fixer import apply_fixes, rollback_last_fix
 from win_dev_doctor.mcp_setup import CLIENTS, configure_client, detect_installed_clients, registration_status
 from win_dev_doctor.models import CheckResult, Status
@@ -346,7 +347,9 @@ def list_checks(
     console.print(table)
 
 
-def _build_ports_table(entries: list, *, all_ports: bool, port: int | None) -> Table:
+def _build_ports_table(
+    entries: list, *, all_ports: bool, port: int | None, docker_bindings: list[DockerBinding] | None = None
+) -> Table:
     title = "Listening TCP Ports" if all_ports or port else "Listening Dev Ports (use --all for all)"
     table = Table(title=title, expand=True)
     table.add_column("Port", style="bold cyan", justify="right", no_wrap=True)
@@ -354,8 +357,13 @@ def _build_ports_table(entries: list, *, all_ports: bool, port: int | None) -> T
     table.add_column("PID", justify="right", no_wrap=True)
     table.add_column("Process", style="bold")
     table.add_column("Executable", overflow="fold")
+    if docker_bindings is not None:
+        table.add_column("Docker container")
     for e in entries:
-        table.add_row(str(e.port), e.address, str(e.pid), e.process_name, e.exe or "-")
+        row = [str(e.port), e.address, str(e.pid), e.process_name, e.exe or "-"]
+        if docker_bindings is not None:
+            row.append(", ".join(containers_for_port(e, docker_bindings)) or "-")
+        table.add_row(*row)
     return table
 
 
@@ -385,6 +393,10 @@ def ports(
         bool,
         typer.Option("--count", help="Print only the number of listening ports found."),
     ] = False,
+    docker: Annotated[
+        bool,
+        typer.Option("--docker", help="Identify published TCP ports in the local Docker context."),
+    ] = False,
 ) -> None:
     """Inspect active listening TCP ports and owning processes."""
     dev_only = not all_ports and port is None
@@ -400,7 +412,11 @@ def ports(
                 while True:
                     entries = list_listening_ports(dev_only=dev_only, port_filter=port)
                     if entries:
-                        live.update(_build_ports_table(entries, all_ports=all_ports, port=port))
+                        bindings = list_docker_bindings() if docker else None
+                        table = _build_ports_table(
+                            entries, all_ports=all_ports, port=port, docker_bindings=bindings
+                        )
+                        live.update(table)
                     else:
                         scope = (
                             f"port {port}"
@@ -423,6 +439,9 @@ def ports(
         typer.echo(len(entries))
         return
 
+    bindings = None
+    if docker:
+        bindings = list_docker_bindings() if entries else []
     if json_out:
         payload = [
             {
@@ -431,6 +450,7 @@ def ports(
                 "pid": e.pid,
                 "process": e.process_name,
                 "exe": e.exe,
+                **({"docker_containers": containers_for_port(e, bindings)} if bindings is not None else {}),
             }
             for e in entries
         ]
@@ -444,7 +464,7 @@ def ports(
             console.print("Tip: pass `--all` to inspect every listening TCP port.")
         return
 
-    console.print(_build_ports_table(entries, all_ports=all_ports, port=port))
+    console.print(_build_ports_table(entries, all_ports=all_ports, port=port, docker_bindings=bindings))
 
 
 @app.command()
