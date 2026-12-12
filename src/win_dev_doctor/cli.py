@@ -20,12 +20,15 @@ from rich.text import Text
 from win_dev_doctor import __version__
 from win_dev_doctor.check_diff import read_statuses, status_change
 from win_dev_doctor.checks.caches import clean_cache_dir, format_bytes, scan_caches
+from win_dev_doctor.checks.dev_tools import DevToolsCheck
+from win_dev_doctor.checks.excluded_ports import ExcludedPortsCheck
 from win_dev_doctor.checks.path_health import inspect_path
-from win_dev_doctor.checks.ports import kill_port, list_listening_ports
+from win_dev_doctor.checks.ports import DevPortsCheck, kill_port, list_listening_ports
 from win_dev_doctor.fixer import apply_fixes, rollback_last_fix
 from win_dev_doctor.mcp_setup import CLIENTS, configure_client, detect_installed_clients, registration_status
 from win_dev_doctor.models import CheckResult, Status
 from win_dev_doctor.path_snapshot import collect_path_snapshot, diff_snapshot, export_snapshot
+from win_dev_doctor.project_config import ProjectConfig, load_project_config
 from win_dev_doctor.registry import discover_checks
 from win_dev_doctor.reporter import export_diagnostic_bundle, render_html_report, render_markdown_report
 from win_dev_doctor.schemas import REPORT_SCHEMA
@@ -53,6 +56,13 @@ _STATUS_SORT_RANK: dict[Status, int] = {
     Status.OK: 3,
 }
 _VALID_SORT_MODES = ("default", "status", "name")
+
+
+def _project_settings() -> ProjectConfig:
+    try:
+        return load_project_config()
+    except (OSError, ValueError) as exc:
+        raise typer.BadParameter(f"Invalid win-dev-doctor project configuration: {exc}") from exc
 
 
 def _sort_check_pairs(
@@ -211,8 +221,16 @@ def check(
         )
 
     output = Console(color_system=None) if no_color or plain else console
-    selected = only.split(",") if only else None
+    config = _project_settings()
+    selected = only.split(",") if only else config.checks
     checks = discover_checks(selected)
+    if not only and config.ignore:
+        checks = [check for check in checks if check.id.lower() not in config.ignore]
+    for check in checks:
+        if config.dev_ports is not None and isinstance(check, (DevPortsCheck, ExcludedPortsCheck)):
+            check.monitored_ports = config.dev_ports
+        if config.tool_versions and isinstance(check, DevToolsCheck):
+            check.expected_versions = config.tool_versions
     if not checks:
         output.print("[red]No matching checks found.[/red] Run `wdd list` to see available IDs.")
         raise typer.Exit(code=1)
@@ -388,6 +406,8 @@ def ports(
 ) -> None:
     """Inspect active listening TCP ports and owning processes."""
     dev_only = not all_ports and port is None
+    monitored_ports = _project_settings().dev_ports if dev_only else None
+    options = {"dev_ports": monitored_ports} if monitored_ports is not None else {}
     if watch:
         if json_out:
             console.print("[red]--watch cannot be combined with --json.[/red]")
@@ -398,7 +418,7 @@ def ports(
         with Live(console=console, refresh_per_second=2) as live:
             try:
                 while True:
-                    entries = list_listening_ports(dev_only=dev_only, port_filter=port)
+                    entries = list_listening_ports(dev_only=dev_only, port_filter=port, **options)
                     if entries:
                         live.update(_build_ports_table(entries, all_ports=all_ports, port=port))
                     else:
@@ -417,7 +437,7 @@ def ports(
             except KeyboardInterrupt:
                 return
 
-    entries = list_listening_ports(dev_only=dev_only, port_filter=port)
+    entries = list_listening_ports(dev_only=dev_only, port_filter=port, **options)
 
     if count:
         typer.echo(len(entries))
