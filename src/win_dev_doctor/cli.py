@@ -218,6 +218,10 @@ def check(
             help="Comma-separated list of check IDs to run (e.g. path,long-paths,git).",
         ),
     ] = None,
+    category: Annotated[
+        str | None,
+        typer.Option("--category", "-c", help="Only run checks in this category (e.g. toolchain, windows)."),
+    ] = None,
     verbose: Annotated[
         bool,
         typer.Option("--verbose", "-v", help="Show detailed findings and fix hints."),
@@ -302,6 +306,9 @@ def check(
     checks = discover_checks(selected, include_deep=True) if deep else discover_checks(selected)
     if not only and config.ignore:
         checks = [check for check in checks if check.id.lower() not in config.ignore]
+    if category is not None:
+        wanted = category.strip().lower()
+        checks = [chk for chk in checks if chk.category.lower() == wanted]
     for check in checks:
         if config.dev_ports is not None and isinstance(check, (DevPortsCheck, ExcludedPortsCheck)):
             check.monitored_ports = config.dev_ports
