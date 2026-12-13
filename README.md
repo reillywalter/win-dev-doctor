@@ -372,6 +372,7 @@ Regenerate with `uv run python scripts/generate_checks_table.py`.
 | `make` | toolchain | Check whether GNU Make is on PATH and report its version. |
 | `fd` | toolchain | Check whether fd (fd-find) is on PATH and report its version. |
 | `just` | toolchain | Check whether the just command runner is on PATH and report its version. |
+| `meson` | toolchain | Check whether Meson is on PATH and report its version. |
 | `pipx` | toolchain | Report the pipx version and whether its installed apps can be found on PATH. |
 | `fzf` | toolchain | Check whether fzf (fuzzy finder) is on PATH and report its version. |
 | `pip-config` | toolchain | Check pip configuration files for malformed package index URLs. |
