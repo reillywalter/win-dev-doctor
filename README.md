@@ -351,6 +351,9 @@ wdd check --no-color   # plain text, no ANSI colors
 wdd check --plain      # [WARN]-style ASCII tags, no styling
 ```
 
+`wdd check` automatically uses the same ASCII output when stdout uses a non-UTF-8
+encoding, such as cp866 or cp1251 in legacy CMD and Windows PowerShell 5.1.
+
 Both flags also work with `wdd path` and `--json`. In VS Code's terminal,
 making sure `TERM` is set (e.g. `xterm-256color`) helps too.
 

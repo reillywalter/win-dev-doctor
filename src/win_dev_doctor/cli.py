@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import json
 import platform
 import shutil
@@ -305,6 +306,8 @@ def check(
             param_hint="--sort",
         )
 
+    # Resolve codec aliases (including Windows cp65001) before choosing ASCII output.
+    plain = plain or codecs.lookup(console.encoding).name != "utf-8"
     output = Console(color_system=None) if no_color or plain else console
     config = _project_settings()
     selected = only.split(",") if only else config.checks

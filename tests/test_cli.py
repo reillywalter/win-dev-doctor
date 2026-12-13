@@ -384,6 +384,61 @@ def test_check_plain_json_preserves_findings(monkeypatch) -> None:
     assert json.loads(result.stdout) == [checks[0].run().to_dict()]
 
 
+@pytest.mark.parametrize("encoding", ["cp866", "cp1251", "ascii"])
+@pytest.mark.parametrize("extra_args", [[], ["--no-color"]])
+def test_check_legacy_encoding_matches_plain_output(monkeypatch, encoding, extra_args) -> None:
+    checks = _summary_only_checks(list(Status))
+    observed_encodings = []
+
+    def discover(selected):
+        observed_encodings.append(sys.stdout.encoding)
+        return checks
+
+    monkeypatch.setattr("win_dev_doctor.cli.discover_checks", discover)
+    monkeypatch.setattr("win_dev_doctor.cli.console", Console(force_terminal=True, width=80))
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    # CliRunner replaces sys.stdout with a text stream using this encoding.
+    legacy_runner = CliRunner(charset=encoding)
+
+    automatic = legacy_runner.invoke(app, ["check", "--verbose", *extra_args], color=True)
+    explicit = legacy_runner.invoke(app, ["check", "--verbose", "--plain", *extra_args], color=True)
+
+    assert observed_encodings == [encoding, encoding]
+    assert automatic.exit_code == explicit.exit_code == 1
+    assert automatic.stdout == explicit.stdout
+    assert automatic.stdout.isascii()
+    assert "\x1b[" not in automatic.stdout
+    for status in Status:
+        assert automatic.stdout.count(f"[{status.value.upper()}]") == 2
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "UTF8", "cp65001"])
+def test_check_utf8_encoding_keeps_rich_status_badges(monkeypatch, encoding) -> None:
+    checks = _summary_only_checks([Status.OK])
+    monkeypatch.setattr("win_dev_doctor.cli.discover_checks", lambda selected: checks)
+    monkeypatch.setattr("win_dev_doctor.cli.console", Console(force_terminal=True, width=80))
+
+    result = CliRunner(charset=encoding).invoke(app, ["check"], color=True)
+
+    assert result.exit_code == 0
+    assert "Stub 0" in result.stdout
+    if encoding != "cp65001":
+        assert not result.stdout.isascii()
+    assert "[OK]" not in result.stdout
+
+
+def test_check_legacy_encoding_json_preserves_findings(monkeypatch) -> None:
+    checks = _summary_only_checks([Status.WARN])
+    monkeypatch.setattr("win_dev_doctor.cli.discover_checks", lambda selected: checks)
+    monkeypatch.setattr("win_dev_doctor.cli.console", Console(force_terminal=True, width=80))
+
+    result = CliRunner(charset="cp1251").invoke(app, ["check", "--json", "--strict"], color=True)
+
+    assert result.exit_code == 1
+    assert "\x1b[" not in result.stdout
+    assert json.loads(result.stdout) == [checks[0].run().to_dict()]
+
+
 def test_check_summary_only_prints_just_the_summary_line(monkeypatch) -> None:
     checks = _summary_only_checks([Status.OK, Status.OK, Status.INFO, Status.WARN])
     monkeypatch.setattr("win_dev_doctor.cli.discover_checks", lambda selected: checks)

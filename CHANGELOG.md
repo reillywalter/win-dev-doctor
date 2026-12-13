@@ -2,6 +2,11 @@
 
 All notable changes to `win-dev-doctor` are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- Automatically use `wdd check --plain` output on non-UTF-8 streams, including legacy Windows cp866/cp1251 consoles (#427).
+
 ## [1.0.0] - 2026-12-13 (Stable Release)
 
 `win-dev-doctor` leaves beta. From now on the project follows strict [Semantic Versioning](https://semver.org/):
