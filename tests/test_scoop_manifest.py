@@ -15,6 +15,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "bucket" / "win-dev-doctor.json"
+# Release-updater scenarios need a fixed starting version, not the advancing live bucket.
+V046_MANIFEST = ROOT / "tests" / "fixtures" / "scoop" / "win-dev-doctor-v0.4.6.json"
 RELEASE_URL = (
     "https://github.com/reillywalter/win-dev-doctor/releases/download/"
     "v{version}/wdd-windows-amd64.exe#/wdd.exe"
@@ -23,6 +25,10 @@ RELEASE_URL = (
 
 def _manifest() -> dict:
     return json.loads(MANIFEST.read_text(encoding="utf-8"))
+
+
+def _release_fixture() -> dict:
+    return json.loads(V046_MANIFEST.read_text(encoding="utf-8"))
 
 
 def test_scoop_manifest_installs_the_release_exe() -> None:
@@ -81,7 +87,7 @@ def _write_inputs(tmp_path: Path, sums: bytes, manifest: bytes | None = None) ->
     sums_path = tmp_path / "SHA256SUMS.txt"
     sums_path.write_bytes(sums)
     manifest_path = tmp_path / "win-dev-doctor.json"
-    manifest_path.write_bytes(MANIFEST.read_bytes() if manifest is None else manifest)
+    manifest_path.write_bytes(V046_MANIFEST.read_bytes() if manifest is None else manifest)
     return sums_path, manifest_path
 
 
@@ -95,7 +101,7 @@ def test_updater_reads_the_hash_from_a_crlf_sha256sums(tmp_path: Path) -> None:
     assert _run_updater("v0.4.7", sums_path, manifest_path) == 0
 
     updated = json.loads(manifest_path.read_text(encoding="utf-8"))
-    original = _manifest()
+    original = _release_fixture()
     assert updated["version"] == "0.4.7"
     assert updated["architecture"]["64bit"] == {
         "url": RELEASE_URL.format(version="0.4.7"),
@@ -106,7 +112,7 @@ def test_updater_reads_the_hash_from_a_crlf_sha256sums(tmp_path: Path) -> None:
 
 
 def test_updater_reproduces_the_committed_manifest_from_the_v046_release(tmp_path: Path) -> None:
-    older = _manifest()
+    older = _release_fixture()
     older["version"] = "0.4.5"
     older["architecture"]["64bit"] = {"url": RELEASE_URL.format(version="0.4.5"), "hash": "0" * 64}
     sums_path, manifest_path = _write_inputs(
@@ -116,7 +122,7 @@ def test_updater_reproduces_the_committed_manifest_from_the_v046_release(tmp_pat
     assert _run_updater("v0.4.6", sums_path, manifest_path) == 0
 
     # The updater writes LF; a Windows checkout may have turned the committed file into CRLF.
-    assert manifest_path.read_bytes() == MANIFEST.read_bytes().replace(b"\r\n", b"\n")
+    assert manifest_path.read_bytes() == V046_MANIFEST.read_bytes().replace(b"\r\n", b"\n")
 
 
 def test_updater_fails_when_the_exe_is_missing_from_sha256sums(tmp_path: Path) -> None:
@@ -124,7 +130,7 @@ def test_updater_fails_when_the_exe_is_missing_from_sha256sums(tmp_path: Path) -
     sums_path, manifest_path = _write_inputs(tmp_path, sums)
 
     assert _run_updater("v0.4.7", sums_path, manifest_path) != 0
-    assert manifest_path.read_bytes() == MANIFEST.read_bytes()
+    assert manifest_path.read_bytes() == V046_MANIFEST.read_bytes()
 
 
 @pytest.mark.parametrize("tag", ["v0.5.0rc1", "v0.5.0-beta.1", "v1.0", "nightly"])
@@ -132,7 +138,7 @@ def test_updater_skips_tags_that_are_not_plain_versions(tmp_path: Path, tag: str
     sums_path, manifest_path = _write_inputs(tmp_path, NEXT_SHA256SUMS)
 
     assert _run_updater(tag, sums_path, manifest_path) == 0
-    assert manifest_path.read_bytes() == MANIFEST.read_bytes()
+    assert manifest_path.read_bytes() == V046_MANIFEST.read_bytes()
 
 
 @pytest.mark.parametrize("tag", ["v0.4.6", "v0.4.5", "v0.3.10"])
@@ -140,7 +146,7 @@ def test_updater_skips_tags_that_are_not_newer_than_the_manifest(tmp_path: Path,
     sums_path, manifest_path = _write_inputs(tmp_path, NEXT_SHA256SUMS)
 
     assert _run_updater(tag, sums_path, manifest_path) == 0
-    assert manifest_path.read_bytes() == MANIFEST.read_bytes()
+    assert manifest_path.read_bytes() == V046_MANIFEST.read_bytes()
 
 
 def _workflow_step_run(step_name: str) -> str:
@@ -161,7 +167,7 @@ def _workflow_step_run(step_name: str) -> str:
 def test_release_workflow_step_updates_the_manifest_from_a_crlf_sha256sums(tmp_path: Path) -> None:
     work = tmp_path / "repo"
     (work / "bucket").mkdir(parents=True)
-    shutil.copy(MANIFEST, work / "bucket" / "win-dev-doctor.json")
+    shutil.copy(V046_MANIFEST, work / "bucket" / "win-dev-doctor.json")
     if (ROOT / "scripts" / "update_scoop_manifest.py").exists():
         (work / "scripts").mkdir()
         shutil.copy(ROOT / "scripts" / "update_scoop_manifest.py", work / "scripts")
