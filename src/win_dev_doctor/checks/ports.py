@@ -165,11 +165,13 @@ def list_listening_ports(
     *,
     dev_only: bool = False,
     port_filter: int | None = None,
+    process_filter: str | None = None,
     dev_ports: frozenset[int] = COMMON_DEV_PORTS,
 ) -> list[PortEntry]:
     """Return active TCP LISTEN sockets sorted by port and PID."""
     entries: list[PortEntry] = []
     seen: set[tuple[int, int, str]] = set()
+    process_needle = process_filter.strip().lower() if process_filter else None
 
     try:
         connections = psutil.net_connections(kind="tcp")
@@ -196,6 +198,8 @@ def list_listening_ports(
         seen.add(key)
 
         name, exe, cmdline, command_preview = _describe_pid(pid)
+        if process_needle and process_needle not in name.lower():
+            continue
         entries.append(
             PortEntry(
                 port=port,

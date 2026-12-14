@@ -820,10 +820,13 @@ def _build_ports_table(
     *,
     all_ports: bool,
     port: int | None,
+    process: str | None = None,
     docker_bindings: list[DockerBinding] | None = None,
     verbose: bool = False,
 ) -> Table:
-    title = "Listening TCP Ports" if all_ports or port else "Listening Dev Ports (use --all for all)"
+    title = (
+        "Listening TCP Ports" if all_ports or port or process else "Listening Dev Ports (use --all for all)"
+    )
     table = Table(title=title, expand=True)
     table.add_column("Port", style="bold cyan", justify="right", no_wrap=True)
     table.add_column("Bind", no_wrap=True)
@@ -854,6 +857,13 @@ def ports(
         int | None,
         typer.Option("--port", "-p", help="Filter by a specific port number."),
     ] = None,
+    process: Annotated[
+        str | None,
+        typer.Option(
+            "--process",
+            help="Filter by listening process name (case-insensitive substring, e.g. node, python, docker).",
+        ),
+    ] = None,
     json_out: Annotated[
         bool,
         typer.Option("--json", help="Emit JSON output."),
@@ -880,9 +890,29 @@ def ports(
     ] = False,
 ) -> None:
     """Inspect active listening TCP ports and owning processes."""
-    dev_only = not all_ports and port is None
+    process_filter: str | None = None
+    if process is not None:
+        process_filter = process.strip()
+        if not process_filter:
+            raise typer.BadParameter("Process name filter must not be empty.", param_hint="--process")
+    dev_only = not all_ports and port is None and process_filter is None
     monitored_ports = _project_settings().dev_ports if dev_only else None
-    options = {"dev_ports": monitored_ports} if monitored_ports is not None else {}
+    options: dict[str, object] = {}
+    if monitored_ports is not None:
+        options["dev_ports"] = monitored_ports
+    if process_filter is not None:
+        options["process_filter"] = process_filter
+
+    def _scope_label() -> str:
+        base = (
+            f"port {port}"
+            if port is not None
+            else ("any port" if (all_ports or process_filter) else "common dev ports")
+        )
+        if process_filter:
+            return f"{base} matching process '{process_filter}'"
+        return base
+
     if watch:
         if json_out:
             console.print("[red]--watch cannot be combined with --json.[/red]")
@@ -900,19 +930,15 @@ def ports(
                             entries,
                             all_ports=all_ports,
                             port=port,
+                            process=process_filter,
                             docker_bindings=bindings,
                             verbose=verbose,
                         )
                         live.update(table)
                     else:
-                        scope = (
-                            f"port {port}"
-                            if port is not None
-                            else ("any port" if all_ports else "common dev ports")
-                        )
                         live.update(
                             Panel(
-                                f"[green]No listening processes found on {scope}.[/green]",
+                                f"[green]No listening processes found on {escape(_scope_label())}.[/green]",
                                 title="Port Monitor",
                             )
                         )
@@ -946,15 +972,19 @@ def ports(
         return
 
     if not entries:
-        scope = f"port {port}" if port is not None else ("any port" if all_ports else "common dev ports")
-        console.print(f"[green]No listening processes found on {scope}.[/green]")
+        console.print(f"[green]No listening processes found on {escape(_scope_label())}.[/green]")
         if dev_only:
             console.print("Tip: pass `--all` to inspect every listening TCP port.")
         return
 
     console.print(
         _build_ports_table(
-            entries, all_ports=all_ports, port=port, docker_bindings=bindings, verbose=verbose
+            entries,
+            all_ports=all_ports,
+            port=port,
+            process=process_filter,
+            docker_bindings=bindings,
+            verbose=verbose,
         )
     )
 
