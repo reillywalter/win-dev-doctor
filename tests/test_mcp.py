@@ -132,6 +132,44 @@ def test_advertises_markdown_report_and_path_resources() -> None:
     }
 
 
+def test_reads_json_report_over_stdio(monkeypatch) -> None:
+    results = [
+        CheckResult("first", "First", "test", Status.OK, "Ready"),
+        CheckResult("second", "Second", "test", Status.WARN, "Check résumé", details=["line 1\nline 2"]),
+    ]
+    checks = [SimpleNamespace(run=lambda result=result: result) for result in results]
+    monkeypatch.setattr(mcp_server, "discover_checks", lambda only: checks)
+    clock = iter([1.0, 1.125, 2.0, 2.25])
+    monkeypatch.setattr(mcp_server, "perf_counter", lambda: next(clock))
+    uri = "wdd://report"
+    request = {"jsonrpc": "2.0", "id": "report", "method": "resources/read", "params": {"uri": uri}}
+    stdout = io.StringIO()
+    serve_stdio(io.StringIO(json.dumps(request) + "\n"), stdout)
+
+    response = json.loads(stdout.getvalue())
+    assert response["id"] == "report"
+    resource, = response["result"]["contents"]
+    assert resource["uri"] == uri
+    assert resource["mimeType"] == "application/json"
+    report = json.loads(resource["text"])
+    assert report["isError"] is False
+    content, = report["content"]
+    assert content["type"] == "text"
+    assert json.loads(content["text"]) == [
+        {**results[0].to_dict(), "duration_ms": 125.0},
+        {**results[1].to_dict(), "duration_ms": 250.0},
+    ]
+
+
+def test_json_report_preserves_no_checks_error(monkeypatch) -> None:
+    monkeypatch.setattr(mcp_server, "discover_checks", lambda only: [])
+    request = {"jsonrpc": "2.0", "id": 102, "method": "resources/read", "params": {"uri": "wdd://report"}}
+    resource, = handle_jsonrpc_message(request)["result"]["contents"]
+    report = json.loads(resource["text"])
+    assert report["isError"] is True
+    assert report["content"][0]["text"] == "No matching checks found."
+
+
 def test_reads_markdown_report_resource(monkeypatch) -> None:
     check = SimpleNamespace(run=lambda: CheckResult("sample", "Sample", "test", Status.OK, "Check complete"))
     monkeypatch.setattr("win_dev_doctor.mcp_server.discover_checks", lambda: [check])
