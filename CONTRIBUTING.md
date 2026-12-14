@@ -14,48 +14,125 @@ uv run pytest
 uv run wdd check
 ```
 
-## Adding a New Check
+## Add a New Check
 
-1. Create a new file in `src/win_dev_doctor/checks/<your_check>.py`.
-2. Subclass `BaseCheck` from `win_dev_doctor.models`:
+Checks are small plugins: a concrete `BaseCheck` subclass with a unique, non-empty `id` in `src/win_dev_doctor/checks/` is discovered automatically. There is no central registration file to edit. Browse the [built-in checks reference](docs/CHECKS.md) first so your check complements existing coverage.
+
+### 1. Choose a stable ID and describe the check
+
+Use a short lowercase ID for `--only` and a clear name/category for the UI. Keep the check focused on one diagnostic. Set `description` to explain what it inspects; the reference page is generated from these registry fields.
+
+### 2. Implement the check behind safe boundaries
+
+The existing SQLite CLI check is a compact example. It treats an optional tool being absent as informational, reports a failed version query as a warning, and includes an actionable hint:
 
 ```python
+import shutil
+import subprocess
+
 from win_dev_doctor.models import BaseCheck, CheckResult, Status
 
 
-class MyToolCheck(BaseCheck):
-    id = "my-tool"
-    name = "My Tool Check"
+def _sqlite_version() -> str | None:
+    try:
+        proc = subprocess.run(
+            ["sqlite3", "--version"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    output = (proc.stdout or proc.stderr).strip()
+    return output.splitlines()[0] if output else None
+
+
+class SqliteCliCheck(BaseCheck):
+    id = "sqlite3"
+    name = "SQLite CLI"
     category = "toolchain"
-    description = "Verify My Tool is configured properly on Windows."
-    order = 80
+    description = "Check whether the sqlite3 command-line shell is on PATH and report its version."
+    order = 46
 
     def run(self) -> CheckResult:
+        if not shutil.which("sqlite3"):
+            return CheckResult(
+                check_id=self.id,
+                name=self.name,
+                category=self.category,
+                status=Status.INFO,
+                summary="sqlite3 is not installed or not on PATH (skipped)",
+                fix_hint=(
+                    "Install it with `winget install SQLite.SQLite` "
+                    "if you inspect SQLite databases from the terminal."
+                ),
+            )
+
+        version = _sqlite_version()
+        if version is None:
+            return CheckResult(
+                check_id=self.id,
+                name=self.name,
+                category=self.category,
+                status=Status.WARN,
+                summary="sqlite3 is on PATH but `sqlite3 --version` could not be read",
+                fix_hint="Run `sqlite3 --version` in a terminal to see the error, or reinstall sqlite3.",
+            )
+
         return CheckResult(
             check_id=self.id,
             name=self.name,
             category=self.category,
             status=Status.OK,
-            summary="Everything looks good",
+            summary=f"sqlite3 is installed ({version})",
         )
 ```
 
-3. Verify it is auto-discovered:
+Keep subprocesses bounded with a timeout, check return codes, and convert expected OS or command failures into a `CheckResult`; do not let a missing optional tool crash the whole scan. Use `INFO` for an optional check that does not apply, `WARN` for a problem that may degrade development, and `FAIL` when the check finds a required condition is broken. Put a concise remedy in `fix_hint` when one is known.
+
+### 3. Add mocked tests
+
+Create `tests/test_<check>.py`. Stub every OS or subprocess boundary so tests are fast and deterministic on Windows, Linux, and macOS. The SQLite tests demonstrate the pattern:
+
+```python
+from win_dev_doctor.checks import sqlite_cli
+from win_dev_doctor.models import Status
+
+
+def test_missing_sqlite3_is_information(monkeypatch):
+    monkeypatch.setattr(sqlite_cli.shutil, "which", lambda _: None)
+
+    result = sqlite_cli.SqliteCliCheck().run()
+
+    assert result.status is Status.INFO
+    assert "not installed" in result.summary
+
+
+def test_installed_sqlite3_reports_version(monkeypatch):
+    monkeypatch.setattr(sqlite_cli.shutil, "which", lambda _: "fake/sqlite3")
+    monkeypatch.setattr(sqlite_cli, "_sqlite_version", lambda: "3.45.1")
+
+    result = sqlite_cli.SqliteCliCheck().run()
+
+    assert result.status is Status.OK
+    assert "3.45.1" in result.summary
+```
+
+Also cover warning or failure paths, useful `fix_hint` values, and registry discovery where relevant. For the SQLite example, `tests/test_sqlite_cli.py` includes a discovery test; you do not need to add a registration entry elsewhere.
+
+### 4. Check it locally
 
 ```powershell
 uv run wdd list
-uv run wdd check --only my-tool
-```
-
-4. Add a unit test under `tests/` and run:
-
-```powershell
+uv run wdd check --only <your-id> --verbose
 uv run ruff check src tests
 uv run pytest
 ```
 
-5. Open a Pull Request!
-
+Run the focused test while iterating, then run the full suite before opening a PR. Review the diff and note if platform-specific behavior was tested only with mocks.
 ## Human & AI-Assisted Contributions
 
 Whether you write every line by hand or pair with an AI coding assistant (Claude Code, Cursor, Copilot, Codex, etc.), your PR is welcome here.
