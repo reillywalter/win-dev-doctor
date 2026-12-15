@@ -180,8 +180,9 @@ wdd kill 3000 -f -y    # Force-kill without prompt
 
 ### Audit & fix your Windows `PATH` and Git config
 
-For plain-text logs, use `wdd check --no-color` or `wdd path --no-color` to
-disable ANSI colors and styling. Both flags also work with `--json`.
+For unstyled output, pass `--no-color` to `check`, `path`, `fix`, `ports`,
+`clean`, or `init`, or set `NO_COLOR` to a nonempty value. In this mode,
+`wdd ports --watch` prints a new snapshot per poll instead of redrawing the screen.
 
 ```powershell
 wdd path               # Missing dirs, duplicates, shadowed binaries

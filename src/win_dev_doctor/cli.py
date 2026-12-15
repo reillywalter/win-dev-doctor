@@ -12,6 +12,7 @@ import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from enum import Enum
 from functools import partial
 from pathlib import Path
@@ -67,6 +68,10 @@ app = typer.Typer(
 )
 
 console = Console()
+NoColorOption = Annotated[
+    bool,
+    typer.Option("--no-color", help="Disable ANSI colors and styling for plain-text logs."),
+]
 
 STATUS_BADGE: dict[Status, str] = {
     Status.OK: "[bold green]OK[/bold green]",
@@ -85,6 +90,17 @@ _VALID_SORT_MODES = ("default", "status", "name")
 _MAX_CHECK_TIMEOUT_SECONDS = 3600.0
 _TIMEOUT_ENV_VAR = "WDD_CHECK_TIMEOUT"
 _REG_TYPE_NAMES = {1: "REG_SZ", 2: "REG_EXPAND_SZ"}
+
+
+def _no_color_requested(no_color: bool) -> bool:
+    return no_color or bool(os.getenv("NO_COLOR"))
+
+
+def _command_console(no_color: bool) -> Console:
+    # Rich's NO_COLOR still permits styling such as bold and underline.
+    if _no_color_requested(no_color):
+        return Console(color_system=None, force_terminal=False)
+    return console
 
 
 def _resolve_check_timeout(value: float | None) -> float | None:
@@ -406,10 +422,7 @@ def check(
         bool,
         typer.Option("--deep", help="Include additional checks, such as the Windows application crash log."),
     ] = False,
-    no_color: Annotated[
-        bool,
-        typer.Option("--no-color", help="Disable ANSI colors and styling for plain-text logs."),
-    ] = False,
+    no_color: NoColorOption = False,
     plain: Annotated[
         bool,
         typer.Option("--plain", help="Use unstyled ASCII status tags and borders."),
@@ -487,7 +500,7 @@ def check(
     plain = plain or codecs.lookup(console.encoding).name != "utf-8"
 
     check_timeout = _resolve_check_timeout(timeout)
-    output = Console(color_system=None) if no_color or plain else console
+    output = _command_console(no_color or plain)
     config = _project_settings()
     selected = only.split(",") if only else config.checks
     checks = discover_checks(selected, include_deep=True) if deep else discover_checks(selected)
@@ -542,9 +555,9 @@ def check(
             try:
                 copy_to_clipboard(text)
             except ClipboardError as exc:
-                console.print(f"[red]{exc}[/red]")
+                output.print(f"[red]{exc}[/red]")
                 raise typer.Exit(code=2) from exc
-            console.print(
+            output.print(
                 f"[green]Copied[/green] {len(lines)} lines ({len(text)} characters) to the clipboard."
             )
         if markdown:
@@ -888,8 +901,10 @@ def ports(
         bool,
         typer.Option("--verbose", "-v", help="Show a short command preview for the listening process."),
     ] = False,
+    no_color: NoColorOption = False,
 ) -> None:
     """Inspect active listening TCP ports and owning processes."""
+    console = _command_console(no_color)
     process_filter: str | None = None
     if process is not None:
         process_filter = process.strip()
@@ -920,7 +935,12 @@ def ports(
         if count:
             console.print("[red]--watch cannot be combined with --count.[/red]")
             raise typer.Exit(code=2)
-        with Live(console=console, refresh_per_second=2) as live:
+        # Live can still emit cursor controls without colors. Print one snapshot per poll instead.
+        display = (
+            nullcontext() if _no_color_requested(no_color) else Live(console=console, refresh_per_second=2)
+        )
+        with display as live:
+            update = console.print if live is None else live.update
             try:
                 while True:
                     entries = list_listening_ports(dev_only=dev_only, port_filter=port, **options)
@@ -934,9 +954,9 @@ def ports(
                             docker_bindings=bindings,
                             verbose=verbose,
                         )
-                        live.update(table)
+                        update(table)
                     else:
-                        live.update(
+                        update(
                             Panel(
                                 f"[green]No listening processes found on {escape(_scope_label())}.[/green]",
                                 title="Port Monitor",
@@ -1078,10 +1098,7 @@ def path_cmd(
         bool,
         typer.Option("--json", help="Emit JSON output."),
     ] = False,
-    no_color: Annotated[
-        bool,
-        typer.Option("--no-color", help="Disable ANSI colors and styling for plain-text logs."),
-    ] = False,
+    no_color: NoColorOption = False,
     export: Annotated[
         Path | None, typer.Option("--export", help="Save user and system PATH to .json or .txt.")
     ] = None,
@@ -1103,7 +1120,7 @@ def path_cmd(
         except (OSError, ValueError) as exc:
             raise typer.BadParameter(str(exc)) from exc
         return
-    output = Console(color_system=None) if no_color else console
+    output = _command_console(no_color)
     if fix:
         _run_fix_flow(dry_run=False, yes=yes, fix_path=True, fix_git=False, output=output)
         return
@@ -1232,8 +1249,10 @@ def clean(
         bool,
         typer.Option("--yes", "-y", help="Delete without confirmation prompt."),
     ] = False,
+    no_color: NoColorOption = False,
 ) -> None:
     """Measure and safely clean Windows developer package caches."""
+    console = _command_console(no_color)
     caches = scan_caches(older_than_days=older_than)
     if target:
         wanted = {t.strip().lower() for t in target.split(",") if t.strip()}
@@ -1436,7 +1455,7 @@ def _run_fix_flow(
     output.print("[bold green]Fixes applied.[/bold green] Run `wdd fix --rollback` to undo.")
 
 
-def _run_wslconfig_flow(*, dry_run: bool, yes: bool) -> None:
+def _run_wslconfig_flow(*, dry_run: bool, yes: bool, console: Console) -> None:
     preview = apply_fixes(dry_run=True, fix_path=False, fix_git=False, fix_wslconfig=True)
     plan = preview.wslconfig_plan
     if plan is None:
@@ -1472,7 +1491,7 @@ def _run_wslconfig_flow(*, dry_run: bool, yes: bool) -> None:
     console.print("Run `wsl --shutdown` and restart your distros for WSL to pick up the new settings.")
 
 
-def _run_long_paths_flow(*, dry_run: bool, yes: bool) -> None:
+def _run_long_paths_flow(*, dry_run: bool, yes: bool, console: Console) -> None:
     plan = admin_fixes.plan_long_paths()
     if plan.error:
         console.print(f"[yellow]{escape(plan.error)}; nothing was changed.[/yellow]")
@@ -1498,7 +1517,7 @@ def _run_long_paths_flow(*, dry_run: bool, yes: bool) -> None:
     console.print("[bold green]LongPathsEnabled set to 1.[/bold green] Restart your terminals to apply.")
 
 
-def _run_defender_flow(*, dry_run: bool, yes: bool) -> None:
+def _run_defender_flow(*, dry_run: bool, yes: bool, console: Console) -> None:
     plan = admin_fixes.plan_defender_exclusions()
     if plan.error:
         console.print(f"[red]Cannot update Defender exclusions:[/red] {escape(plan.error)}")
@@ -1587,8 +1606,10 @@ def fix(
             "Combine only with --dry-run or --yes.",
         ),
     ] = False,
+    no_color: NoColorOption = False,
 ) -> None:
     """Safely fix user PATH and Git Windows settings with automatic backup and rollback."""
+    console = _command_console(no_color)
     if wslconfig and (
         rollback or list_backups_ or restore is not None or symlinks or no_path or no_git or interactive
     ):
@@ -1602,9 +1623,9 @@ def fix(
                 param_hint="--long-paths" if long_paths else "--defender",
             )
         if long_paths:
-            _run_long_paths_flow(dry_run=dry_run, yes=yes)
+            _run_long_paths_flow(dry_run=dry_run, yes=yes, console=console)
         if defender:
-            _run_defender_flow(dry_run=dry_run, yes=yes)
+            _run_defender_flow(dry_run=dry_run, yes=yes, console=console)
         return
     if symlinks:
         console.print("[bold cyan]Windows Developer Mode / Symlinks Guide[/bold cyan]")
@@ -1648,7 +1669,7 @@ def fix(
         return
 
     if wslconfig:
-        _run_wslconfig_flow(dry_run=dry_run, yes=yes)
+        _run_wslconfig_flow(dry_run=dry_run, yes=yes, console=console)
         return
 
     if interactive:
@@ -1657,10 +1678,10 @@ def fix(
         if not do_path and not do_git:
             console.print("[yellow]No fixes selected.[/yellow]")
             return
-        _run_fix_flow(dry_run=dry_run, yes=True, fix_path=do_path, fix_git=do_git)
+        _run_fix_flow(dry_run=dry_run, yes=True, fix_path=do_path, fix_git=do_git, output=console)
         return
 
-    _run_fix_flow(dry_run=dry_run, yes=yes, fix_path=not no_path, fix_git=not no_git)
+    _run_fix_flow(dry_run=dry_run, yes=yes, fix_path=not no_path, fix_git=not no_git, output=console)
 
 
 @app.command()
@@ -1982,8 +2003,10 @@ def init(
         bool,
         typer.Option("--force", "-f", help="Overwrite existing .wdd.toml if it exists."),
     ] = False,
+    no_color: NoColorOption = False,
 ) -> None:
     """Generate a .wdd.toml project configuration file."""
+    console = _command_console(no_color)
     if output.exists() and not force:
         console.print(f"[yellow]{output} already exists. Use --force to overwrite.[/yellow]")
         raise typer.Exit(code=1)

@@ -14,7 +14,7 @@ from typer.testing import CliRunner
 from win_dev_doctor import __version__
 from win_dev_doctor.cli import app
 from win_dev_doctor.models import CheckResult, Status
-from win_dev_doctor.project_config import load_project_config
+from win_dev_doctor.project_config import ProjectConfig, load_project_config
 
 runner = CliRunner()
 
@@ -111,6 +111,9 @@ def test_list_unknown_category_is_empty(monkeypatch) -> None:
 
 @pytest.mark.parametrize("command", ["check", "path"])
 def test_no_color_disables_forced_ansi_without_changing_default(monkeypatch, command) -> None:
+    monkeypatch.setattr("win_dev_doctor.cli._project_settings", ProjectConfig)
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm")
     monkeypatch.setattr("win_dev_doctor.cli.console", Console(force_terminal=True, width=80))
     monkeypatch.setenv("FORCE_COLOR", "1")
     finding = CheckResult(
@@ -131,7 +134,11 @@ def test_no_color_disables_forced_ansi_without_changing_default(monkeypatch, com
 
     colored = runner.invoke(app, args, color=True)
     plain = runner.invoke(app, [*args, "--no-color"], color=True)
+    by_env = runner.invoke(app, args, env={"NO_COLOR": "1"}, color=True)
     colored_again = runner.invoke(app, args, color=True)
+
+    assert by_env.exit_code == plain.exit_code
+    assert by_env.stdout == plain.stdout
 
     assert colored.exit_code == plain.exit_code == colored_again.exit_code == int(command == "check")
     assert "\x1b[" in colored.stdout
@@ -139,6 +146,64 @@ def test_no_color_disables_forced_ansi_without_changing_default(monkeypatch, com
     assert "\x1b[" in colored_again.stdout
     assert ("Example warning" if command == "check" else "Missing directories") in plain.stdout
     assert ("Example fix" if command == "check" else "Shadowed binaries") in plain.stdout
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (["check", "--clipboard"], "Copied"),
+        (["fix", "--dry-run"], "Nothing to fix"),
+        (["fix", "--wslconfig", "--dry-run"], "Windows-only"),
+        (["ports"], "No listening processes"),
+        (["clean", "--dry-run"], "No matching"),
+        (["init", "--force"], "Created"),
+    ],
+)
+def test_no_color_across_commands(monkeypatch, tmp_path, args, expected) -> None:
+    monkeypatch.setattr("win_dev_doctor.cli._project_settings", ProjectConfig)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    monkeypatch.setattr("win_dev_doctor.cli.console", Console(force_terminal=True, color_system="standard"))
+    checks = _summary_only_checks([Status.OK])
+    monkeypatch.setattr("win_dev_doctor.cli.discover_checks", lambda selected: checks)
+    monkeypatch.setattr("win_dev_doctor.clipboard.copy_to_clipboard", lambda text: None)
+    plan = SimpleNamespace(path_plan=None, git_plan=None, wslconfig_plan=None)
+    monkeypatch.setattr("win_dev_doctor.cli.apply_fixes", lambda **kw: plan)
+    monkeypatch.setattr("win_dev_doctor.cli.scan_caches", lambda **kw: [])
+    monkeypatch.setattr("win_dev_doctor.cli.list_listening_ports", lambda **kw: [])
+
+    by_flag = runner.invoke(app, [*args, "--no-color"], color=True)
+    by_env = runner.invoke(app, args, env={"NO_COLOR": "1"}, color=True)
+    colored = runner.invoke(app, args, color=True)
+
+    for result in (by_flag, by_env):
+        assert result.exit_code == 0, result.output
+        assert expected in result.stdout
+        assert "\x1b" not in result.stdout
+    assert colored.exit_code == 0
+    assert "\x1b[" in colored.stdout
+
+
+@pytest.mark.parametrize(("extra", "value"), [(["--no-color"], None), ([], "1")])
+def test_ports_no_color_watch_prints_each_snapshot(monkeypatch, extra, value) -> None:
+    monkeypatch.setattr("win_dev_doctor.cli._project_settings", ProjectConfig)
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    monkeypatch.setattr("win_dev_doctor.cli.Live", lambda **kw: pytest.fail("unexpected live display"))
+    _fake_listening_ports(monkeypatch, [])
+    pauses = []
+
+    def stop_after_two(seconds):
+        pauses.append(seconds)
+        if len(pauses) == 2:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr("win_dev_doctor.cli.time.sleep", stop_after_two)
+    result = runner.invoke(app, ["ports", "--watch", *extra], env={"NO_COLOR": value}, color=True)
+
+    assert result.exit_code == 0, result.output
+    assert result.stdout.count("No listening processes") == 2
+    assert "\x1b" not in result.stdout
 
 
 def test_check_no_color_no_matching_checks(monkeypatch) -> None:
