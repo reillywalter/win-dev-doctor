@@ -389,16 +389,81 @@ def schema() -> None:
     typer.echo(json.dumps(REPORT_SCHEMA, indent=2))
 
 
-@app.command()
-def diff(before: Path, after: Path) -> None:
-    """Compare check statuses in two saved wdd check --json reports."""
-    try:
-        old = read_statuses(before)
-        new = read_statuses(after)
-    except ValueError as exc:
-        raise typer.BadParameter(str(exc)) from exc
+def _collect_local_statuses(*, only: str | None = None, deep: bool = False) -> dict[str, Status]:
+    """Run local health checks and map check IDs to their resulting statuses."""
+    config = _project_settings()
+    selected = only.split(",") if only else config.checks
+    checks = discover_checks(selected, include_deep=True) if deep else discover_checks(selected)
+    if not only and config.ignore:
+        checks = [chk for chk in checks if chk.id.lower() not in config.ignore]
+    for chk in checks:
+        if config.dev_ports is not None and isinstance(chk, (DevPortsCheck, ExcludedPortsCheck)):
+            chk.monitored_ports = config.dev_ports
+        if config.tool_versions and isinstance(chk, DevToolsCheck):
+            chk.expected_versions = config.tool_versions
+    return {res.check_id: res.status for res, _ in (_timed_check(chk) for chk in checks)}
 
-    table = Table("Check", "Before", "After", "Change", title="Check status changes")
+
+@app.command()
+def diff(
+    before: Annotated[
+        Path | None,
+        typer.Argument(help="Earlier `wdd check --json` report path."),
+    ] = None,
+    after: Annotated[
+        Path | None,
+        typer.Argument(help="Later `wdd check --json` report path."),
+    ] = None,
+    baseline: Annotated[
+        Path | None,
+        typer.Option(
+            "--baseline",
+            "-b",
+            help="Compare live local `wdd check` results against a saved team baseline JSON report.",
+        ),
+    ] = None,
+    only: Annotated[
+        str | None,
+        typer.Option(
+            "--only",
+            help="Comma-separated list of check IDs to run when using --baseline.",
+        ),
+    ] = None,
+    deep: Annotated[
+        bool,
+        typer.Option("--deep", help="Include deep checks when running local checks for --baseline."),
+    ] = False,
+) -> None:
+    """Compare check statuses in two saved reports or against a team baseline."""
+    if baseline is not None:
+        if before is not None or after is not None:
+            raise typer.BadParameter(
+                "Cannot combine --baseline with positional report paths.",
+                param_hint="--baseline",
+            )
+        try:
+            old = read_statuses(baseline)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc), param_hint="--baseline") from exc
+        new = _collect_local_statuses(only=only, deep=deep)
+        before_col, after_col = "Baseline", "Local"
+    else:
+        if only is not None:
+            raise typer.BadParameter("--only requires --baseline.", param_hint="--only")
+        if deep:
+            raise typer.BadParameter("--deep requires --baseline.", param_hint="--deep")
+        if before is None or after is None:
+            raise typer.BadParameter(
+                "Provide both <before> and <after> report paths, or use --baseline <file>."
+            )
+        try:
+            old = read_statuses(before)
+            new = read_statuses(after)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        before_col, after_col = "Before", "After"
+
+    table = Table("Check", before_col, after_col, "Change", title="Check status changes")
     for check_id in sorted(old.keys() | new.keys()):
         previous, current = old.get(check_id), new.get(check_id)
         if previous == current:

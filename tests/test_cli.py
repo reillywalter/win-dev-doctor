@@ -369,6 +369,105 @@ def test_diff_rejects_invalid_report(tmp_path, monkeypatch, report, error) -> No
     assert error in result.output
 
 
+def test_diff_baseline_compares_local_checks_against_file(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr("win_dev_doctor.cli.console", Console(width=100, color_system=None))
+    baseline = tmp_path / "team-baseline.json"
+    baseline.write_text(
+        json.dumps([
+            {"id": "git", "status": "ok"},
+            {"id": "python", "status": "ok"},
+            {"id": "docker", "status": "fail"},
+        ]),
+        encoding="utf-8",
+    )
+
+    class _StubCheck:
+        def __init__(self, check_id: str, status: Status) -> None:
+            self.id = check_id
+            self.name = check_id
+            self.category = "test"
+            self._status = status
+
+        def run(self) -> CheckResult:
+            return CheckResult(
+                check_id=self.id,
+                name=self.name,
+                category=self.category,
+                status=self._status,
+                summary=self._status.value,
+            )
+
+    monkeypatch.setattr(
+        "win_dev_doctor.cli.discover_checks",
+        lambda selected=None, include_deep=False: [
+            _StubCheck("git", Status.OK),
+            _StubCheck("python", Status.FAIL),
+            _StubCheck("docker", Status.OK),
+        ],
+    )
+
+    result = runner.invoke(app, ["diff", "--baseline", str(baseline)])
+
+    assert result.exit_code == 0
+    assert "Baseline" in result.stdout and "Local" in result.stdout
+    assert "git" not in result.stdout
+    python_row = next(line for line in result.stdout.splitlines() if "python" in line)
+    assert all(token in python_row for token in ("OK", "FAIL", "New issue"))
+    docker_row = next(line for line in result.stdout.splitlines() if "docker" in line)
+    assert all(token in docker_row for token in ("FAIL", "OK", "Resolved"))
+
+
+def test_diff_baseline_no_changes(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr("win_dev_doctor.cli.console", Console(width=100, color_system=None))
+    baseline = tmp_path / "team-baseline.json"
+    baseline.write_text(json.dumps([{"id": "git", "status": "ok"}]), encoding="utf-8")
+    monkeypatch.setattr(
+        "win_dev_doctor.cli._collect_local_statuses",
+        lambda *, only=None, deep=False: {"git": Status.OK},
+    )
+
+    result = runner.invoke(app, ["diff", "--baseline", str(baseline)])
+
+    assert result.exit_code == 0
+    assert "No check status changes" in result.stdout
+
+
+def test_diff_baseline_argument_validation(tmp_path, monkeypatch) -> None:
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(json.dumps([{"id": "git", "status": "ok"}]), encoding="utf-8")
+
+    import re
+
+    def _plain(text: str) -> str:
+        return re.sub(r"\x1b\[[0-9;]*m", "", text)
+
+    missing = runner.invoke(app, ["diff"])
+    assert missing.exit_code == 2
+    assert "--baseline" in _plain(missing.output)
+
+    conflict = runner.invoke(app, ["diff", str(baseline), str(baseline), "--baseline", str(baseline)])
+    assert conflict.exit_code == 2
+    assert "Cannot combine --baseline" in _plain(conflict.output)
+
+    only_without_baseline = runner.invoke(app, ["diff", str(baseline), str(baseline), "--only", "git"])
+    assert only_without_baseline.exit_code == 2
+    assert "--only requires --baseline" in _plain(only_without_baseline.output)
+
+    bad = tmp_path / "bad.json"
+    bad.write_text("not-json", encoding="utf-8")
+    called = False
+
+    def _should_not_run(*, only=None, deep=False):
+        nonlocal called
+        called = True
+        return {}
+
+    monkeypatch.setattr("win_dev_doctor.cli._collect_local_statuses", _should_not_run)
+    bad_res = runner.invoke(app, ["diff", "--baseline", str(bad)])
+    assert bad_res.exit_code == 2
+    assert not called
+
+
 def test_schema_describes_check_and_path_reports() -> None:
     result = runner.invoke(app, ["schema"])
     assert result.exit_code == 0
