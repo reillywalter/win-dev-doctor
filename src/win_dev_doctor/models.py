@@ -92,7 +92,7 @@ _TAG_CHECK_IDS: dict[str, frozenset[str]] = {
     }),
     "rust": frozenset({"rust", "cargo", "sccache"}),
     "go": frozenset({"go", "golang", "gomodcache"}),
-    "java": frozenset({"java", "java-env", "java-android", "jvm-build"}),
+    "java": frozenset({"java", "java-env", "java-android", "jvm-build", "scala"}),
     "dotnet": frozenset({"dotnet", "nuget"}),
 }
 
