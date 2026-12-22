@@ -104,6 +104,7 @@ The descriptions below come from each check's registry metadata. A check's sugge
 | `git-signing` | Git Commit Signing | Check global Git signing settings and the configured signing executable. |
 | `git-lfs` | Git LFS | Check whether Git LFS is installed and its smudge filter is initialized. |
 | `ssh` | SSH Keys & Agent | Check for default SSH keys in ~/.ssh, whether ssh-agent is reachable and, on Windows, whether the ssh-agent service is enabled and running. |
+| `ssh-config` | SSH Client Config | Check that ~/.ssh/config is readable, safe to use and has no obvious syntax errors. |
 | `gitignore-global` | Global Git Ignore | Check whether Git's global excludes file is configured and exists. |
 | `make` | Make | Check whether GNU Make is on PATH and report its version. |
 | `fd` | fd | Check whether fd (fd-find) is on PATH and report its version. |

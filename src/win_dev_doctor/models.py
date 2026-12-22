@@ -83,7 +83,7 @@ _TAG_CHECK_IDS: dict[str, frozenset[str]] = {
         "wsl", "wslconfig", "vhdx-bloat",
     }),
     "security": frozenset({
-        "dotfiles-secrets", "repo-hygiene", "ssh", "git-signing",
+        "dotfiles-secrets", "repo-hygiene", "ssh", "ssh-config", "git-signing",
         "git-cred", "defender", "ssl-ca", "mkcert", "age", "sops",
     }),
     "git": frozenset({
