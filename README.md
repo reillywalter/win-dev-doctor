@@ -142,6 +142,13 @@ repository-relative file that owns the check, such as its checked-in workflow.
 For CI test reports, run `wdd check --format junit > wdd-junit.xml`. Each check is
 a JUnit test case: warnings are reported as skipped and failures as failures.
 
+For a standalone, shareable HTML artifact, run `wdd check --format html > wdd-report.html`.
+The report uses the same redaction and light/dark theme as `wdd report --format html`;
+details can be expanded or collapsed without external dependencies. Add `--strict`
+to return exit code 1 when any check warns or fails. Redaction covers recognized
+usernames, hostnames and token patterns in the HTML; review a report before sharing.
+With `--watch`, progress on stderr is not redacted: redirect stdout only, not `2>&1`.
+
 Save a report before and after an environment change, then compare the two:
 
 ```powershell

@@ -597,7 +597,7 @@ def check(
     ] = False,
     report_format: Annotated[
         str,
-        typer.Option("--format", help="Output format: table, sarif, or junit."),
+        typer.Option("--format", help="Output format: table, sarif, junit, or html."),
     ] = "table",
     sarif_location: Annotated[
         str | None,
@@ -684,8 +684,8 @@ def check(
         if not 0.2 <= interval <= 3600:
             raise typer.BadParameter("Use an interval from 0.2 to 3600 seconds.", param_hint="--interval")
     format_mode = report_format.strip().lower()
-    if format_mode not in ("table", "sarif", "junit"):
-        raise typer.BadParameter("Choose table, sarif, or junit.", param_hint="--format")
+    if format_mode not in ("table", "sarif", "junit", "html"):
+        raise typer.BadParameter("Choose table, sarif, junit, or html.", param_hint="--format")
     if format_mode != "table" and json_out:
         raise typer.BadParameter(f"Choose either --json or --format {format_mode}.", param_hint="--format")
     if clipboard and (json_out or format_mode != "table"):
@@ -774,6 +774,16 @@ def check(
 
     if format_mode == "junit":
         typer.echo(render_junit_report(results, timings_ms))
+        if strict and failed:
+            raise typer.Exit(code=1)
+        return
+
+    if format_mode == "html":
+        # Keep redirected HTML valid UTF-8 even on legacy Windows codepages.
+        # The renderer escapes text and uses ASCII CSS/JS, so non-ASCII text
+        # can safely be encoded as HTML character references.
+        rendered = render_html_report(results).encode("ascii", "xmlcharrefreplace").decode("ascii")
+        typer.echo(rendered)
         if strict and failed:
             raise typer.Exit(code=1)
         return
