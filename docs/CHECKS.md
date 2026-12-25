@@ -152,6 +152,7 @@ The descriptions below come from each check's registry metadata. A check's sugge
 | `fx_tool` | fx | Check whether fx (terminal JSON viewer) is on PATH and report its version. |
 | `graphviz` | Graphviz | Check whether Graphviz (`dot`) is on PATH and report its version. |
 | `mongosh` | MongoDB Shell | Check whether mongosh (MongoDB Shell) is on PATH and report its version. |
+| `nginx` | nginx | Check whether nginx is on PATH and report its version. |
 | `ninja` | Ninja | Check whether ninja (build tool) is on PATH and report its version. |
 | `oha` | oha | Check whether oha (HTTP load tester) is on PATH and report its version. |
 | `pandoc` | pandoc | Check whether pandoc (document converter) is on PATH and report its version. |
