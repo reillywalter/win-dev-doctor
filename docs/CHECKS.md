@@ -25,6 +25,7 @@ The descriptions below come from each check's registry metadata. A check's sugge
 
 | ID | Check | What it inspects |
 | --- | --- | --- |
+| `claude` | Claude Code | Check the Claude Code CLI version and validate user settings.json syntax. |
 | `lm_studio` | LM Studio Local AI | Check whether the LM Studio CLI (lms) is on PATH and its local server port (1234) is listening. |
 | `ollama` | Ollama Local AI | Check whether Ollama CLI is on PATH and its local API port (11434) is listening. |
 
