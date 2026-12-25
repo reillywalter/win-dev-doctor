@@ -419,6 +419,7 @@ Regenerate with `uv run python scripts/generate_checks_table.py`.
 | `fx_tool` | toolchain | Check whether fx (terminal JSON viewer) is on PATH and report its version. |
 | `graphviz` | toolchain | Check whether Graphviz (`dot`) is on PATH and report its version. |
 | `mongosh` | toolchain | Check whether mongosh (MongoDB Shell) is on PATH and report its version. |
+| `nginx` | toolchain | Check whether nginx is on PATH and report its version. |
 | `ninja` | toolchain | Check whether ninja (build tool) is on PATH and report its version. |
 | `oha` | toolchain | Check whether oha (HTTP load tester) is on PATH and report its version. |
 | `pandoc` | toolchain | Check whether pandoc (document converter) is on PATH and report its version. |
