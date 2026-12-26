@@ -30,6 +30,7 @@ from typer.completion import get_completion_script
 
 from win_dev_doctor import __version__, admin_fixes
 from win_dev_doctor.check_diff import read_statuses, status_change
+from win_dev_doctor.check_history import load_check_snapshot, save_check_snapshot
 from win_dev_doctor.checks.caches import (
     clean_cache_dir,
     format_bytes,
@@ -613,6 +614,20 @@ def check(
         bool,
         typer.Option("--deep", help="Include additional checks, such as the Windows application crash log."),
     ] = False,
+    changed: Annotated[
+        bool,
+        typer.Option(
+            "--changed",
+            help="Re-run only checks whose status changed last time (or warn/fail checks if none changed).",
+        ),
+    ] = False,
+    failed_only: Annotated[
+        bool,
+        typer.Option(
+            "--failed",
+            help="Re-run only checks that warned or failed in the previous check snapshot.",
+        ),
+    ] = False,
     no_color: NoColorOption = False,
     plain: Annotated[
         bool,
@@ -683,6 +698,8 @@ def check(
             raise typer.BadParameter("Requires --watch.", param_hint="--interval")
         if not 0.2 <= interval <= 3600:
             raise typer.BadParameter("Use an interval from 0.2 to 3600 seconds.", param_hint="--interval")
+    if changed and failed_only:
+        raise typer.BadParameter("Choose either --changed or --failed.", param_hint="--changed")
     format_mode = report_format.strip().lower()
     if format_mode not in ("table", "sarif", "junit"):
         raise typer.BadParameter("Choose table, sarif, or junit.", param_hint="--format")
@@ -741,6 +758,19 @@ def check(
         }
         if wanted_tags:
             checks = [chk for chk in checks if check_tags(chk) & wanted_tags]
+    if changed or failed_only:
+        snapshot = load_check_snapshot()
+        if snapshot is None:
+            output.print(
+                "[yellow]No previous check snapshot found.[/yellow] "
+                "Run `wdd check` once to record a baseline."
+            )
+            raise typer.Exit(code=1)
+        wanted_ids = snapshot.failing_ids if failed_only else snapshot.changed_ids
+        if not wanted_ids:
+            output.print("[green]No changed or failing checks from the previous run.[/green]")
+            return
+        checks = [chk for chk in checks if chk.id.lower() in wanted_ids]
     for check in checks:
         if config.dev_ports is not None and isinstance(check, (DevPortsCheck, ExcludedPortsCheck)):
             check.monitored_ports = config.dev_ports
@@ -763,6 +793,7 @@ def check(
     pairs = _sort_check_pairs(pairs, sort_mode)
     results = [res for res, _ in pairs]
     timings_ms = [ms for _, ms in pairs]
+    save_check_snapshot(results)
     counts = {s: sum(1 for r in results if r.status == s) for s in Status}
     failed = any(counts[status] for status in failures)
 
