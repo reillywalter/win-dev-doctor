@@ -50,7 +50,7 @@ from win_dev_doctor.command_output import decode_command_output
 from win_dev_doctor.docker_ports import DockerBinding, containers_for_port, list_docker_bindings
 from win_dev_doctor.fixer import apply_fixes, list_backups, restore_backup, rollback_last_fix
 from win_dev_doctor.mcp_setup import CLIENTS, configure_client, detect_installed_clients, registration_status
-from win_dev_doctor.models import BaseCheck, CheckResult, Status, check_tags
+from win_dev_doctor.models import BaseCheck, CheckResult, Status, check_tags, is_slow_check
 from win_dev_doctor.path_snapshot import collect_path_snapshot, diff_snapshot, export_snapshot
 from win_dev_doctor.profile import detect_tool_versions, load_profile_file, render_profile_toml
 from win_dev_doctor.project_config import ProjectConfig, load_project_config
@@ -613,6 +613,13 @@ def check(
         bool,
         typer.Option("--deep", help="Include additional checks, such as the Windows application crash log."),
     ] = False,
+    quick: Annotated[
+        bool,
+        typer.Option(
+            "--quick",
+            help="Fast mode: skip slow network, VM/container, and heavy scan checks.",
+        ),
+    ] = False,
     no_color: NoColorOption = False,
     plain: Annotated[
         bool,
@@ -683,6 +690,8 @@ def check(
             raise typer.BadParameter("Requires --watch.", param_hint="--interval")
         if not 0.2 <= interval <= 3600:
             raise typer.BadParameter("Use an interval from 0.2 to 3600 seconds.", param_hint="--interval")
+    if quick and deep:
+        raise typer.BadParameter("Choose either --quick or --deep.", param_hint="--quick")
     format_mode = report_format.strip().lower()
     if format_mode not in ("table", "sarif", "junit"):
         raise typer.BadParameter("Choose table, sarif, or junit.", param_hint="--format")
@@ -741,6 +750,8 @@ def check(
         }
         if wanted_tags:
             checks = [chk for chk in checks if check_tags(chk) & wanted_tags]
+    if quick:
+        checks = [chk for chk in checks if not is_slow_check(chk)]
     for check in checks:
         if config.dev_ports is not None and isinstance(check, (DevPortsCheck, ExcludedPortsCheck)):
             check.monitored_ports = config.dev_ports
@@ -878,6 +889,9 @@ def check(
 
     if failed:
         raise typer.Exit(code=1)
+
+
+app.command("doctor", help="Alias for `wdd check` (e.g. `wdd doctor --quick`).")(check)
 
 
 def build_watch_table(

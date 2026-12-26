@@ -57,6 +57,7 @@ class BaseCheck(ABC):
     description: str = ""
     order: int = 100
     deep: bool = False
+    slow: bool = False
     tags: tuple[str, ...] = ()
 
     @abstractmethod
@@ -107,3 +108,45 @@ def check_tags(check: BaseCheck) -> frozenset[str]:
         if cid in ids:
             resolved.add(tag_name)
     return frozenset(resolved)
+
+
+SLOW_CHECK_IDS: frozenset[str] = frozenset({
+    "docker",
+    "podman",
+    "lazydocker",
+    "vhdx-bloat",
+    "wsl",
+    "wslconfig",
+    "virtualization",
+    "kubectl",
+    "helm",
+    "kind",
+    "minikube",
+    "k9s",
+    "kustomize",
+    "ports",
+    "excluded-ports",
+    "loopback",
+    "ssl-ca",
+    "clock-sync",
+    "ollama",
+    "lm_studio",
+    "caches",
+    "browser-caches",
+    "temp-bloat",
+    "defender",
+    "onedrive",
+    "recent-crashes",
+    "dotfiles-secrets",
+    "repo-hygiene",
+})
+
+
+def is_slow_check(check: BaseCheck) -> bool:
+    """Return True if a check performs slow network, VM/container, or heavy scan work."""
+    return (
+        bool(check.slow)
+        or bool(check.deep)
+        or check.id.strip().lower() in SLOW_CHECK_IDS
+        or bool(check_tags(check) & {"docker", "wsl", "kubernetes"})
+    )
