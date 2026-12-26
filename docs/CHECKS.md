@@ -110,6 +110,7 @@ The descriptions below come from each check's registry metadata. A check's sugge
 | `make` | Make | Check whether GNU Make is on PATH and report its version. |
 | `fd` | fd | Check whether fd (fd-find) is on PATH and report its version. |
 | `just` | just | Check whether the just command runner is on PATH and report its version. |
+| `meson` | Meson | Check whether Meson is on PATH and report its version. |
 | `pipx` | pipx | Report the pipx version and whether its installed apps can be found on PATH. |
 | `fzf` | fzf | Check whether fzf (fuzzy finder) is on PATH and report its version. |
 | `pip-config` | pip Configuration | Check pip configuration files for malformed package index URLs. |
