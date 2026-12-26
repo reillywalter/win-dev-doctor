@@ -1863,10 +1863,77 @@ def fix(
             "Combine only with --dry-run or --yes.",
         ),
     ] = False,
+    only: Annotated[
+        str | None,
+        typer.Option(
+            "--only",
+            help=(
+                "Apply only the fix for a single check ID "
+                "(path, git, wslconfig, long-paths, defender, symlinks)."
+            ),
+            metavar="CHECK_ID",
+        ),
+    ] = None,
     no_color: NoColorOption = False,
 ) -> None:
     """Safely fix user PATH and Git Windows settings with automatic backup and rollback."""
     console = _command_console(no_color)
+    if only is not None:
+        if (
+            rollback
+            or list_backups_
+            or restore is not None
+            or symlinks
+            or no_path
+            or no_git
+            or interactive
+            or long_paths
+            or defender
+            or wslconfig
+        ):
+            raise typer.BadParameter(
+                "Combine --only only with --dry-run or --yes.",
+                param_hint="--only",
+            )
+        target = only.strip().lower().replace("_", "-")
+        fixable_ids = ("defender", "git", "long-paths", "path", "symlinks", "wslconfig")
+        if target not in fixable_ids:
+            known_ids = {c.id for c in discover_checks()}
+            fixable_list = ", ".join(fixable_ids)
+            if target in known_ids:
+                raise typer.BadParameter(
+                    f"Check '{target}' does not have an automated fix. Fixable check IDs: {fixable_list}.",
+                    param_hint="--only",
+                )
+            close = difflib.get_close_matches(target, fixable_ids, n=1, cutoff=0.5)
+            hint = f" Did you mean '{close[0]}'?" if close else ""
+            raise typer.BadParameter(
+                f"Unknown check ID '{only}'.{hint} Fixable check IDs: {fixable_list}.",
+                param_hint="--only",
+            )
+        if target == "path":
+            _run_fix_flow(dry_run=dry_run, yes=yes, fix_path=True, fix_git=False, output=console)
+        elif target == "git":
+            _run_fix_flow(dry_run=dry_run, yes=yes, fix_path=False, fix_git=True, output=console)
+        elif target == "wslconfig":
+            _run_wslconfig_flow(dry_run=dry_run, yes=yes, console=console)
+        elif target == "long-paths":
+            _run_long_paths_flow(dry_run=dry_run, yes=yes, console=console)
+        elif target == "defender":
+            _run_defender_flow(dry_run=dry_run, yes=yes, console=console)
+        elif target == "symlinks":
+            console.print("[bold cyan]Windows Developer Mode / Symlinks Guide[/bold cyan]")
+            console.print(
+                "1. Open Settings -> System -> For developers: "
+                "[bold]start ms-settings:developers[/bold]"
+            )
+            console.print("2. Turn ON [bold]Developer Mode[/bold] (allows unprivileged symlinks).")
+            console.print(
+                "3. Or run in elevated PowerShell:\n"
+                '   [dim]reg add "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock" '
+                "/v AllowDevelopmentWithoutDevApps /t REG_DWORD /d 1 /f[/dim]"
+            )
+        return
     if wslconfig and (
         rollback or list_backups_ or restore is not None or symlinks or no_path or no_git or interactive
     ):
