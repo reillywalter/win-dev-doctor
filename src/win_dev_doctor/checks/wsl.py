@@ -10,6 +10,36 @@ from typing import Literal
 
 from win_dev_doctor.command_output import decode_command_output
 from win_dev_doctor.models import BaseCheck, CheckResult, Status
+from win_dev_doctor.proc_timeout import run_bounded
+
+_FEATURES = ("VirtualMachinePlatform", "Microsoft-Windows-Subsystem-Linux")
+_INSTALL_STATES = {"1": "enabled", "2": "disabled", "3": "absent", "4": "unknown"}
+
+
+def wsl_feature_details() -> list[str]:
+    """Add context on failure without assuming that Docker uses a local WSL backend."""
+    if sys.platform != "win32":
+        return []
+    shell = shutil.which("powershell.exe")
+    if not shell:
+        return []
+
+    query = " OR ".join(f"Name='{name}'" for name in _FEATURES)
+    script = (
+        "$ErrorActionPreference = 'Stop'; "
+        f'Get-CimInstance Win32_OptionalFeature -Filter "{query}" | '
+        'ForEach-Object { "$($_.Name)=$($_.InstallState)" }'
+    )
+    result = run_bounded([shell, "-NoProfile", "-NonInteractive", "-Command", script], timeout=3)
+    if not result.ok:
+        return []
+
+    states = {}
+    for line in result.stdout.splitlines():
+        name, _, code = line.partition("=")
+        if name in _FEATURES and code in _INSTALL_STATES:
+            states[name] = _INSTALL_STATES[code]
+    return [f"Windows feature {name}: {states[name]}" for name in _FEATURES if name in states]
 
 # `wsl.exe --list` can take a while when the WSL service has to start, but it must never
 # hang a whole `wdd check` run; every wsl.exe call in this module is bounded.
@@ -127,6 +157,7 @@ class WslCheck(BaseCheck):
                 category=self.category,
                 status=Status.WARN,
                 summary=f"WSL did not answer `--list` within {_WSL_LIST_TIMEOUT:.0f}s",
+                details=wsl_feature_details(),
                 fix_hint=(
                     "Run `wsl --status` in a terminal; "
                     "a slow `wslservice` startup hides the distro list."
@@ -139,6 +170,7 @@ class WslCheck(BaseCheck):
                 category=self.category,
                 status=Status.INFO,
                 summary="WSL present, but `wsl --list` could not be run",
+                details=wsl_feature_details(),
                 fix_hint="Run `wsl --list --quiet` in a terminal to see the failure.",
             )
         if probe.status == "empty":
@@ -148,6 +180,7 @@ class WslCheck(BaseCheck):
                 category=self.category,
                 status=Status.INFO,
                 summary="WSL present, but no Linux distros installed",
+                details=wsl_feature_details(),
                 fix_hint="Run `wsl --install -d Ubuntu` to add a distro.",
             )
         return CheckResult(

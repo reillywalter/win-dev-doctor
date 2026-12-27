@@ -5,6 +5,8 @@ from __future__ import annotations
 import sys
 import time
 
+import pytest
+
 from win_dev_doctor import proc_timeout
 from win_dev_doctor.checks import dev_tools, docker
 from win_dev_doctor.docker_ports import list_docker_bindings
@@ -76,12 +78,14 @@ def test_probe_tool_returns_first_line(monkeypatch) -> None:
 
 def test_docker_check_timeout_points_at_docker_desktop(monkeypatch) -> None:
     _fake_docker(monkeypatch)
+    monkeypatch.setattr(docker, "wsl_feature_details", lambda: ["feature state"])
     monkeypatch.setattr(
         docker,
         "probe_tool_bounded",
         lambda *args, **kwargs: dev_tools.ToolProbe(None, dev_tools.PROBE_REASON_TIMEOUT),
     )
     result = docker.DockerCheck().run()
+    assert result.details == ["feature state"]
     assert result.status is Status.WARN
     assert "did not answer within" in result.summary
     assert "Docker Desktop" in (result.fix_hint or "")
@@ -89,18 +93,21 @@ def test_docker_check_timeout_points_at_docker_desktop(monkeypatch) -> None:
 
 def test_docker_check_unreachable_engine_keeps_old_wording(monkeypatch) -> None:
     _fake_docker(monkeypatch)
+    monkeypatch.setattr(docker, "wsl_feature_details", lambda: ["feature state"])
     monkeypatch.setattr(
         docker,
         "probe_tool_bounded",
         lambda *args, **kwargs: dev_tools.ToolProbe(None, dev_tools.PROBE_REASON_ERROR),
     )
     result = docker.DockerCheck().run()
+    assert result.details == ["feature state"]
     assert result.status is Status.WARN
     assert result.summary == "Docker CLI found, but its engine did not respond"
 
 
 def test_docker_check_reachable(monkeypatch) -> None:
     _fake_docker(monkeypatch)
+    monkeypatch.setattr(docker, "wsl_feature_details", lambda: pytest.fail("unexpected probe"))
     monkeypatch.setattr(
         docker,
         "probe_tool_bounded",
