@@ -140,6 +140,14 @@ uv run pytest
 ```
 
 Run the focused test while iterating, then run the full suite before opening a PR. Review the diff and note if platform-specific behavior was tested only with mocks.
+## PR Quick-Reference Checklist
+
+- [ ] Regenerate the checks reference: `uv run python scripts/generate_checks_reference.py`
+- [ ] Regenerate the checks table: `uv run python scripts/generate_checks_table.py`
+- [ ] Run lint: `uv run ruff check src tests`
+- [ ] Run tests: `uv run pytest`
+- [ ] Review the diff and note whether platform checks were mocked or run on Windows.
+
 ## Human & AI-Assisted Contributions
 
 Whether you write every line by hand or pair with an AI coding assistant (Claude Code, Cursor, Copilot, Codex, etc.), your PR is welcome here.
