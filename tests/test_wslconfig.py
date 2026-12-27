@@ -87,3 +87,27 @@ def test_unreadable_file_warns(wsl_home: Path) -> None:
 
 def test_is_discovered() -> None:
     assert [check.id for check in discover_checks(["wslconfig"])] == ["wslconfig"]
+
+
+@pytest.mark.parametrize(
+    ("memory", "swap", "expected"),
+    [
+        ("33GB", "0", "memory"),
+        ("8GB", "32769mb", "swap"),
+        ("64GB # custom", "40GB", "memory and swap"),
+    ],
+)
+def test_limits_above_host_ram_warn_without_editing(wsl_home: Path, memory, swap, expected) -> None:
+    path = wsl_home / ".wslconfig"
+    original = f"[wsl2]\nmemory={memory}\nswap={swap}\n"
+    path.write_text(original, encoding="utf-8")
+    result = wslconfig.WslConfigCheck().run()
+    assert result.status is Status.WARN
+    assert f"{expected} above physical RAM" in result.summary
+    assert "wdd fix" not in (result.fix_hint or "")
+    assert path.read_text(encoding="utf-8") == original
+
+
+def test_limits_equal_to_host_ram_are_not_oversized(wsl_home: Path) -> None:
+    (wsl_home / ".wslconfig").write_text("[wsl2]\nmemory=32GB\nswap=32768MB\n", encoding="utf-8")
+    assert wslconfig.WslConfigCheck().run().status is Status.OK

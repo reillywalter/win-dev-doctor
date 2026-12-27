@@ -2,13 +2,23 @@
 
 from __future__ import annotations
 
+import re
 import sys
 
+from win_dev_doctor import fixer
 from win_dev_doctor.checks.wsl import list_wsl_distros
 from win_dev_doctor.fixer import plan_wslconfig_fixes
 from win_dev_doctor.models import BaseCheck, CheckResult, Status
 
 FIX_COMMAND = "wdd fix --wslconfig"
+
+
+def _exceeds_ram(value: str, total: int) -> bool:
+    match = re.fullmatch(r"([0-9]{1,18})\s*(MB|GB)\s*(?:[#;].*)?", value, re.IGNORECASE)
+    if not match:
+        return False
+    unit = 1024**3 if match[2].upper() == "GB" else 1024**2
+    return int(match[1]) * unit > total
 
 
 class WslConfigCheck(BaseCheck):
@@ -40,6 +50,20 @@ class WslConfigCheck(BaseCheck):
         kept = {key: value for _, key, value in plan.kept}
         details = [f"{plan.path}: {key}={value}" for key, value in kept.items()]
         add_hint = ", ".join(f"{key}={added[key]}" for key in ("memory", "swap") if key in added)
+
+        total = fixer._total_memory_bytes()
+        oversized = [
+            key
+            for section, key, value in plan.kept
+            if section == "wsl2" and key in ("memory", "swap") and _exceeds_ram(value, total)
+        ]
+        if oversized:
+            return self._result(
+                Status.WARN,
+                f"WSL2 {' and '.join(oversized)} above physical RAM ({total / 1024**3:.1f} GiB)",
+                details=details,
+                fix_hint=f"Review {', '.join(oversized)} in the wsl2 section of {plan.path.name}.",
+            )
 
         if "memory" in kept:
             swap = f"swap {kept['swap']}" if "swap" in kept else "swap not set (WSL default)"
