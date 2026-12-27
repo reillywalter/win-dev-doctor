@@ -71,7 +71,8 @@ def which_tool(name: str, env: dict[str, str] | None = None) -> str | None:
         return None
     if os.path.dirname(name):
         expanded = _expand_entry(name, env)
-        return expanded if _is_executable(expanded) else None
+        # On Windows, `C:\nodejs\npx` also names npx.cmd. `shutil.which` knows that only since Python 3.12.
+        return next((path for path in (expanded, *_candidates(expanded)) if _is_executable(path)), None)
     for directory in search_directories(env):
         for candidate in _candidates(name):
             path = os.path.join(directory, candidate)

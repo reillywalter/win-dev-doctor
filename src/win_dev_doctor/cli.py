@@ -30,6 +30,7 @@ from typer.completion import get_completion_script
 
 from win_dev_doctor import __version__, admin_fixes
 from win_dev_doctor.check_diff import read_statuses, status_change
+from win_dev_doctor.check_history import load_check_snapshot, save_check_snapshot
 from win_dev_doctor.checks.caches import (
     clean_cache_dir,
     format_bytes,
@@ -50,7 +51,7 @@ from win_dev_doctor.command_output import decode_command_output
 from win_dev_doctor.docker_ports import DockerBinding, containers_for_port, list_docker_bindings
 from win_dev_doctor.fixer import apply_fixes, list_backups, restore_backup, rollback_last_fix
 from win_dev_doctor.mcp_setup import CLIENTS, configure_client, detect_installed_clients, registration_status
-from win_dev_doctor.models import BaseCheck, CheckResult, Status, check_tags
+from win_dev_doctor.models import BaseCheck, CheckResult, Status, check_tags, is_slow_check
 from win_dev_doctor.path_snapshot import collect_path_snapshot, diff_snapshot, export_snapshot
 from win_dev_doctor.profile import detect_tool_versions, load_profile_file, render_profile_toml
 from win_dev_doctor.project_config import ProjectConfig, load_project_config
@@ -597,7 +598,7 @@ def check(
     ] = False,
     report_format: Annotated[
         str,
-        typer.Option("--format", help="Output format: table, sarif, or junit."),
+        typer.Option("--format", help="Output format: table, sarif, junit, or html."),
     ] = "table",
     sarif_location: Annotated[
         str | None,
@@ -612,6 +613,27 @@ def check(
     deep: Annotated[
         bool,
         typer.Option("--deep", help="Include additional checks, such as the Windows application crash log."),
+    ] = False,
+    quick: Annotated[
+        bool,
+        typer.Option(
+            "--quick",
+            help="Fast mode: skip slow network, VM/container, and heavy scan checks.",
+        ),
+    ] = False,
+    changed: Annotated[
+        bool,
+        typer.Option(
+            "--changed",
+            help="Re-run only checks whose status changed last time (or warn/fail checks if none changed).",
+        ),
+    ] = False,
+    failed_only: Annotated[
+        bool,
+        typer.Option(
+            "--failed",
+            help="Re-run only checks that warned or failed in the previous check snapshot.",
+        ),
     ] = False,
     no_color: NoColorOption = False,
     plain: Annotated[
@@ -683,9 +705,13 @@ def check(
             raise typer.BadParameter("Requires --watch.", param_hint="--interval")
         if not 0.2 <= interval <= 3600:
             raise typer.BadParameter("Use an interval from 0.2 to 3600 seconds.", param_hint="--interval")
+    if quick and deep:
+        raise typer.BadParameter("Choose either --quick or --deep.", param_hint="--quick")
+    if changed and failed_only:
+        raise typer.BadParameter("Choose either --changed or --failed.", param_hint="--changed")
     format_mode = report_format.strip().lower()
-    if format_mode not in ("table", "sarif", "junit"):
-        raise typer.BadParameter("Choose table, sarif, or junit.", param_hint="--format")
+    if format_mode not in ("table", "sarif", "junit", "html"):
+        raise typer.BadParameter("Choose table, sarif, junit, or html.", param_hint="--format")
     if format_mode != "table" and json_out:
         raise typer.BadParameter(f"Choose either --json or --format {format_mode}.", param_hint="--format")
     if clipboard and (json_out or format_mode != "table"):
@@ -741,6 +767,21 @@ def check(
         }
         if wanted_tags:
             checks = [chk for chk in checks if check_tags(chk) & wanted_tags]
+    if quick:
+        checks = [chk for chk in checks if not is_slow_check(chk)]
+    if changed or failed_only:
+        snapshot = load_check_snapshot()
+        if snapshot is None:
+            output.print(
+                "[yellow]No previous check snapshot found.[/yellow] "
+                "Run `wdd check` once to record a baseline."
+            )
+            raise typer.Exit(code=1)
+        wanted_ids = snapshot.failing_ids if failed_only else snapshot.changed_ids
+        if not wanted_ids:
+            output.print("[green]No changed or failing checks from the previous run.[/green]")
+            return
+        checks = [chk for chk in checks if chk.id.lower() in wanted_ids]
     for check in checks:
         if config.dev_ports is not None and isinstance(check, (DevPortsCheck, ExcludedPortsCheck)):
             check.monitored_ports = config.dev_ports
@@ -763,6 +804,7 @@ def check(
     pairs = _sort_check_pairs(pairs, sort_mode)
     results = [res for res, _ in pairs]
     timings_ms = [ms for _, ms in pairs]
+    save_check_snapshot(results)
     counts = {s: sum(1 for r in results if r.status == s) for s in Status}
     failed = any(counts[status] for status in failures)
 
@@ -774,6 +816,16 @@ def check(
 
     if format_mode == "junit":
         typer.echo(render_junit_report(results, timings_ms))
+        if strict and failed:
+            raise typer.Exit(code=1)
+        return
+
+    if format_mode == "html":
+        # Keep redirected HTML valid UTF-8 even on legacy Windows codepages.
+        # The renderer escapes text and uses ASCII CSS/JS, so non-ASCII text
+        # can safely be encoded as HTML character references.
+        rendered = render_html_report(results).encode("ascii", "xmlcharrefreplace").decode("ascii")
+        typer.echo(rendered)
         if strict and failed:
             raise typer.Exit(code=1)
         return
@@ -878,6 +930,9 @@ def check(
 
     if failed:
         raise typer.Exit(code=1)
+
+
+app.command("doctor", help="Alias for `wdd check` (e.g. `wdd doctor --quick`).")(check)
 
 
 def build_watch_table(
@@ -1863,10 +1918,77 @@ def fix(
             "Combine only with --dry-run or --yes.",
         ),
     ] = False,
+    only: Annotated[
+        str | None,
+        typer.Option(
+            "--only",
+            help=(
+                "Apply only the fix for a single check ID "
+                "(path, git, wslconfig, long-paths, defender, symlinks)."
+            ),
+            metavar="CHECK_ID",
+        ),
+    ] = None,
     no_color: NoColorOption = False,
 ) -> None:
     """Safely fix user PATH and Git Windows settings with automatic backup and rollback."""
     console = _command_console(no_color)
+    if only is not None:
+        if (
+            rollback
+            or list_backups_
+            or restore is not None
+            or symlinks
+            or no_path
+            or no_git
+            or interactive
+            or long_paths
+            or defender
+            or wslconfig
+        ):
+            raise typer.BadParameter(
+                "Combine --only only with --dry-run or --yes.",
+                param_hint="--only",
+            )
+        target = only.strip().lower().replace("_", "-")
+        fixable_ids = ("defender", "git", "long-paths", "path", "symlinks", "wslconfig")
+        if target not in fixable_ids:
+            known_ids = {c.id for c in discover_checks()}
+            fixable_list = ", ".join(fixable_ids)
+            if target in known_ids:
+                raise typer.BadParameter(
+                    f"Check '{target}' does not have an automated fix. Fixable check IDs: {fixable_list}.",
+                    param_hint="--only",
+                )
+            close = difflib.get_close_matches(target, fixable_ids, n=1, cutoff=0.5)
+            hint = f" Did you mean '{close[0]}'?" if close else ""
+            raise typer.BadParameter(
+                f"Unknown check ID '{only}'.{hint} Fixable check IDs: {fixable_list}.",
+                param_hint="--only",
+            )
+        if target == "path":
+            _run_fix_flow(dry_run=dry_run, yes=yes, fix_path=True, fix_git=False, output=console)
+        elif target == "git":
+            _run_fix_flow(dry_run=dry_run, yes=yes, fix_path=False, fix_git=True, output=console)
+        elif target == "wslconfig":
+            _run_wslconfig_flow(dry_run=dry_run, yes=yes, console=console)
+        elif target == "long-paths":
+            _run_long_paths_flow(dry_run=dry_run, yes=yes, console=console)
+        elif target == "defender":
+            _run_defender_flow(dry_run=dry_run, yes=yes, console=console)
+        elif target == "symlinks":
+            console.print("[bold cyan]Windows Developer Mode / Symlinks Guide[/bold cyan]")
+            console.print(
+                "1. Open Settings -> System -> For developers: "
+                "[bold]start ms-settings:developers[/bold]"
+            )
+            console.print("2. Turn ON [bold]Developer Mode[/bold] (allows unprivileged symlinks).")
+            console.print(
+                "3. Or run in elevated PowerShell:\n"
+                '   [dim]reg add "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock" '
+                "/v AllowDevelopmentWithoutDevApps /t REG_DWORD /d 1 /f[/dim]"
+            )
+        return
     if wslconfig and (
         rollback or list_backups_ or restore is not None or symlinks or no_path or no_git or interactive
     ):
@@ -2276,12 +2398,78 @@ def tui() -> None:
             console.print("[yellow]Unknown option. Choose 1, 2, 3, or q.[/yellow]")
 
 
+INIT_PRESETS: dict[str, tuple[str, ...]] = {
+    "python": (
+        "path",
+        "env",
+        "git",
+        "ports",
+        "python-launcher",
+        "python-env",
+        "uv",
+        "ruff",
+        "mypy",
+        "py-packaging",
+    ),
+    "node": (
+        "path",
+        "env",
+        "git",
+        "ports",
+        "node-managers",
+        "js-globals",
+        "corepack",
+        "bun",
+        "biome",
+    ),
+    "rust": (
+        "path",
+        "env",
+        "git",
+        "ports",
+        "rust",
+        "long-paths",
+    ),
+    "ai": (
+        "path",
+        "env",
+        "git",
+        "ports",
+        "python-launcher",
+        "uv",
+        "cuda",
+        "torch-cuda",
+        "ollama",
+        "lm_studio",
+    ),
+    "docker": (
+        "path",
+        "env",
+        "git",
+        "ports",
+        "docker",
+        "wsl",
+        "wslconfig",
+        "vhdx-bloat",
+    ),
+}
+
+
 @app.command()
 def init(
     output: Annotated[
         Path,
         typer.Option("--output", "-o", help="Path to write the .wdd.toml config file."),
     ] = Path(".wdd.toml"),
+    preset: Annotated[
+        str | None,
+        typer.Option(
+            "--preset",
+            "-p",
+            help="Use a stack preset template (python, node, rust, ai, docker).",
+            metavar="NAME",
+        ),
+    ] = None,
     force: Annotated[
         bool,
         typer.Option("--force", "-f", help="Overwrite existing .wdd.toml if it exists."),
@@ -2294,23 +2482,35 @@ def init(
         console.print(f"[yellow]{output} already exists. Use --force to overwrite.[/yellow]")
         raise typer.Exit(code=1)
 
-    checks = ["path", "env", "git", "ports"]
-    if Path("pyproject.toml").exists():
-        checks.extend(["python_launcher", "ruff_tool"])
-    if Path("package.json").exists():
-        checks.extend(["node_managers", "js_global_path"])
-    if Path("Cargo.toml").exists():
-        checks.append("rust")
-    if Path("go.mod").exists():
-        checks.append("golang")
-    if Path("Dockerfile").exists():
-        checks.append("docker")
+    if preset is not None:
+        key = preset.strip().lower()
+        if key not in INIT_PRESETS:
+            valid = ", ".join(sorted(INIT_PRESETS))
+            raise typer.BadParameter(
+                f"Unknown preset '{preset}'. Choose one of: {valid}.",
+                param_hint="--preset",
+            )
+        checks = list(INIT_PRESETS[key])
+        header = f"# win-dev-doctor project configuration (preset: {key})\n"
+    else:
+        checks = ["path", "env", "git", "ports"]
+        if Path("pyproject.toml").exists():
+            checks.extend(["python_launcher", "ruff_tool"])
+        if Path("package.json").exists():
+            checks.extend(["node_managers", "js_global_path"])
+        if Path("Cargo.toml").exists():
+            checks.append("rust")
+        if Path("go.mod").exists():
+            checks.append("golang")
+        if Path("Dockerfile").exists():
+            checks.append("docker")
+        header = "# win-dev-doctor project configuration\n"
 
     checks_toml = ", ".join(f'"{c}"' for c in checks)
     content = (
-        "# win-dev-doctor project configuration\n"
-        "[wdd]\n"
-        f"checks = [{checks_toml}]\n"
+        header
+        + "[wdd]\n"
+        + f"checks = [{checks_toml}]\n"
     )
     output.write_text(content, encoding="utf-8")
     console.print(f"[green]Created {output}[/green] ({len(checks)} checks configured)")

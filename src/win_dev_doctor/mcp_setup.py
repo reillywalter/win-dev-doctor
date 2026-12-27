@@ -141,9 +141,11 @@ def build_server_entry(spec: ClientSpec, *, use_uvx: bool = True) -> dict[str, A
     return entry
 
 
-def _read_config(path: Path, spec: ClientSpec) -> tuple[dict[str, Any], dict[str, Any]]:
+def _read_config(
+    path: Path, spec: ClientSpec, *, allow_comments: bool = False
+) -> tuple[dict[str, Any], dict[str, Any]]:
     raw = path.read_text(encoding="utf-8-sig")
-    if spec.id == "zed":
+    if allow_comments or spec.id == "zed":
         raw = _JSONC_COMMENTS.sub(lambda token: token.group(1) or " ", raw)
         raw = _JSONC_TRAILING_COMMAS.sub(lambda token: token.group(1) or "", raw)
     data = json.loads(raw) if raw.strip() else {}
@@ -155,6 +157,15 @@ def _read_config(path: Path, spec: ClientSpec) -> tuple[dict[str, Any], dict[str
     if not isinstance(servers, dict):
         raise ValueError(f"Expected `{spec.root_key}` to be a JSON object.")
     return data, servers
+
+
+def read_servers(client_id: str) -> dict[str, Any]:
+    """Return every MCP server entry in a client's config, without changing the file.
+
+    Comments and trailing commas are accepted for all clients, because VS Code and Gemini CLI allow them.
+    Raises OSError or ValueError when the file cannot be read.
+    """
+    return _read_config(resolve_client_path(client_id), CLIENTS[client_id], allow_comments=True)[1]
 
 
 def registration_status(client_id: str) -> tuple[str, str]:

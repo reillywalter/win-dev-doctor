@@ -142,6 +142,13 @@ repository-relative file that owns the check, such as its checked-in workflow.
 For CI test reports, run `wdd check --format junit > wdd-junit.xml`. Each check is
 a JUnit test case: warnings are reported as skipped and failures as failures.
 
+For a standalone, shareable HTML artifact, run `wdd check --format html > wdd-report.html`.
+The report uses the same redaction and light/dark theme as `wdd report --format html`;
+details can be expanded or collapsed without external dependencies. Add `--strict`
+to return exit code 1 when any check warns or fails. Redaction covers recognized
+usernames, hostnames and token patterns in the HTML; review a report before sharing.
+With `--watch`, progress on stderr is not redacted: redirect stdout only, not `2>&1`.
+
 Save a report before and after an environment change, then compare the two:
 
 ```powershell
@@ -331,27 +338,190 @@ Or if `wdd` is already installed globally (`uv tool install win-dev-doctor`):
 
 ## Built-in Checks
 
+The complete table is generated from the built-in check registry (including deep checks).
+Regenerate with `uv run python scripts/generate_checks_table.py`.
+
+<!-- BEGIN GENERATED CHECKS -->
 | ID | Category | What it checks |
 |---|---|---|
-| `path` | environment | Missing folders, duplicate entries, shadowed dev binaries in `PATH` |
-| `env` | environment | `TEMP`/`TMP` validity, global `PYTHONHOME`/`PYTHONPATH` leaks, active proxies |
-| `long-paths` | windows | `LongPathsEnabled` registry flag (`>260` char paths) |
-| `symlinks` | windows | Developer Mode & non-admin symlink creation |
-| `tools` | toolchain | Installed versions of `git`, `python`, `uv`, `node`, `rustc`, `go`, `docker`, `winget`, `pwsh` |
-| `python-launcher` | toolchain | Lists Python versions registered with `py.exe` and warns when the Microsoft Store `python.exe` alias shadows a real install on `PATH` |
-| `cmake-ninja` | toolchain | Versions of CMake and Ninja on `PATH`; informational if both are missing |
-| `node-managers` | toolchain | Detects `nvm-windows`, `fnm`, and `volta` and warns when multiple conflict on `PATH` |
-| `js-globals` | toolchain | Checks Windows `PATH` for the global executable folders reported by npm, pnpm, and Yarn Classic |
-| `git` | toolchain | Global identity, `core.longpaths`, `core.autocrlf` |
-| `git-cred` | toolchain | Checks global `credential.helper` and warns if unset or using plain-text `store` |
-| `git-defaults` | toolchain | Reports global `init.defaultBranch` and `pull.rebase` settings |
-| `wsl` | windows | WSL availability and installed Linux distros |
-| `wslconfig` | windows | Warns when `%USERPROFILE%\.wslconfig` does not cap WSL2 (and Docker Desktop) memory; reports swap; fix with `wdd fix --wslconfig` |
-| `ports` | runtime | Active processes occupying common local dev ports |
-| `caches` | disk | Reclaimable disk space across package manager caches |
-| `disk-space` | disk | Warns below 15 GB or 10% free on the Windows system or current workspace drive |
-| `gomodcache` | disk | Location and size of the module cache reported by `go env GOMODCACHE` |
-| `defender` | performance | Windows Defender exclusions for common dev folders |
+| `path` | environment | Detect missing folders, duplicate entries, and shadowed dev binaries in PATH. |
+| `env` | environment | Check TEMP/TMP validity, global PYTHONHOME/PYTHONPATH leaks, and proxy variables. |
+| `path-length` | environment | Warn before the persisted User PATH (2048 chars) or System PATH (4096 chars) reaches the Windows length limit. |
+| `app-aliases` | path | Check whether the WindowsApps Python execution alias shadows the real python.exe on PATH. |
+| `ssl-ca` | environment | Verify SSL_CERT_FILE, REQUESTS_CA_BUNDLE, NODE_EXTRA_CA_CERTS, and PIP_CERT paths. |
+| `long-paths` | windows | Verify Win32 LongPathsEnabled registry setting (prevents MAX_PATH 260-char errors). |
+| `encoding` | windows | Check the Windows console code page and Python UTF-8 mode. |
+| `powershell-policy` | windows | Inspect the effective Windows PowerShell execution policy and user profile size. |
+| `symlinks` | windows | Verify non-admin symlink creation (required by pnpm, uv, git, and monorepos). |
+| `tools` | toolchain | Detect installed CLI tools (git, python, uv, node, rustc, go, docker, winget). |
+| `rust` | toolchain | Check rustc/cargo availability, an MSVC rustup toolchain, ~/.cargo/bin on PATH, and the size of a shared Cargo target dir. |
+| `cmake-ninja` | toolchain | Detect CMake and Ninja on PATH and report their versions. |
+| `golang` | toolchain | Check Go version, GOPATH/GOMODCACHE/GOROOT, and whether GOPATH/bin is on PATH. |
+| `node-managers` | toolchain | Detect nvm-windows, fnm and volta, and warn when several of them fight over node. |
+| `bun` | toolchain | Check whether the Bun runtime is installed and ~/.bun/bin is on PATH. |
+| `gh-cli` | toolchain | Check whether gh is installed and authenticated with GitHub. |
+| `js-globals` | toolchain | Check whether npm, pnpm and Yarn Classic global executables are on Windows PATH. |
+| `user-bin-links` | path | Scan user dev bin directories (~/.local/bin, ~/go/bin, CARGO_HOME/bin, APPDATA/npm) for broken symlinks or zero-byte shims. |
+| `corepack` | toolchain | Check whether Node.js Corepack is on PATH and report its version. |
+| `gh_copilot` | toolchain | Check whether `gh copilot --version` succeeds and report its version. |
+| `java` | toolchain | Check JAVA_HOME validity and whether `java` on PATH matches it. |
+| `cuda` | toolchain | Check the NVIDIA GPU driver, nvcc toolkit and CUDA_PATH. |
+| `elixir` | toolchain | Detect Elixir and Mix on PATH and report their versions. |
+| `clang` | toolchain | Detect Clang on PATH and report its version. |
+| `dotnet` | toolchain | Report the selected .NET SDK, installed SDK count, and local NuGet configuration. |
+| `zig` | toolchain | Detect Zig compiler on PATH and report its version. |
+| `git` | toolchain | Verify Git identity, core.longpaths, and line-ending (core.autocrlf) settings. |
+| `git-defaults` | toolchain | Report the global init.defaultBranch and pull.rebase settings. |
+| `git-signing` | toolchain | Check global Git signing settings and the configured signing executable. |
+| `git-lfs` | toolchain | Check whether Git LFS is installed and its smudge filter is initialized. |
+| `ssh` | toolchain | Check for default SSH keys in ~/.ssh, whether ssh-agent is reachable and, on Windows, whether the ssh-agent service is enabled and running. |
+| `ssh-config` | toolchain | Check that ~/.ssh/config is readable, safe to use and has no obvious syntax errors. |
+| `gitignore-global` | toolchain | Check whether Git's global excludes file is configured and exists. |
+| `make` | toolchain | Check whether GNU Make is on PATH and report its version. |
+| `fd` | toolchain | Check whether fd (fd-find) is on PATH and report its version. |
+| `just` | toolchain | Check whether the just command runner is on PATH and report its version. |
+| `meson` | toolchain | Check whether Meson is on PATH and report its version. |
+| `pipx` | toolchain | Report the pipx version and whether its installed apps can be found on PATH. |
+| `fzf` | toolchain | Check whether fzf (fuzzy finder) is on PATH and report its version. |
+| `pip-config` | toolchain | Check pip configuration files for malformed package index URLs. |
+| `py-packaging` | toolchain | Detect poetry, pdm, hatch, twine, and ruff on PATH and check Poetry virtualenv settings. |
+| `git-cred` | toolchain | Check that a global git credential.helper stores the passwords of remotes. |
+| `power-plan` | windows | Read the active Windows power plan and warn when Power Saver may throttle builds. |
+| `sqlite3` | toolchain | Check whether the sqlite3 command-line shell is on PATH and report its version. |
+| `paging-file` | windows | Check whether the Windows paging file (virtual memory) is enabled and adequately sized. |
+| `redis-cli` | toolchain | Check whether the redis-cli command-line client is on PATH and report its version. |
+| `windows-terminal` | windows | Check that Windows Terminal settings.json contains valid JSON. |
+| `jq` | toolchain | Check whether the jq JSON processor is on PATH and report its version. |
+| `python-launcher` | toolchain | Check the Windows Python launcher and detect a Store alias shadowing Python on PATH. |
+| `media-cli` | toolchain | Check whether ffmpeg, ffprobe and magick are on PATH and report their versions. |
+| `protobuf` | toolchain | Detect protoc, buf, and grpcurl on PATH and protoc copies with different versions. |
+| `pyenv` | toolchain | Check whether pyenv-win is on PATH and report its version. |
+| `ripgrep` | toolchain | Check whether ripgrep (rg) is on PATH and report its version. |
+| `taskwarrior` | toolchain | Check whether Taskwarrior is on PATH and report its version. |
+| `tldr` | toolchain | Check whether tldr is on PATH and report its version. |
+| `wsl` | windows | Check whether WSL is available and list installed Linux distributions. |
+| `bat` | toolchain | Check whether bat (cat with syntax highlighting) is on PATH and report its version. |
+| `volta` | toolchain | Check whether Volta is on PATH and report its version. |
+| `wslconfig` | windows | Check whether .wslconfig caps WSL2 memory and swap so Vmmem cannot take all host RAM. |
+| `delta` | toolchain | Check whether delta (git-delta) is on PATH and report its version. |
+| `eza` | toolchain | Check whether eza or its predecessor exa is on PATH. |
+| `fnm` | toolchain | Check whether Fast Node Manager is on PATH and report its version. |
+| `helm` | toolchain | Check whether Helm is on PATH and report its version. |
+| `httpie` | toolchain | Check whether HTTPie is on PATH and report its version. |
+| `kubectl` | toolchain | Check whether kubectl is on PATH and report its version. |
+| `lazydocker` | toolchain | Check whether lazydocker is on PATH and report its version. |
+| `lazygit` | toolchain | Check whether lazygit is on PATH and report its version. |
+| `starship` | toolchain | Check whether Starship is on PATH and report its version. |
+| `task-runner` | toolchain | Check whether the Taskfile runner is on PATH and report its version. |
+| `uv` | toolchain | Check whether uv is on PATH and report its version. |
+| `zoxide` | toolchain | Check whether zoxide is on PATH and report its version. |
+| `k9s` | toolchain | Check whether k9s is on PATH and report its version. |
+| `mkcert` | toolchain | Check whether mkcert is on PATH and report its version. |
+| `ngrok` | toolchain | Check whether ngrok is on PATH and report its version. |
+| `act` | toolchain | Check whether act (local GitHub Actions runner) is on PATH and report its version. |
+| `atuin` | toolchain | Check whether atuin (shell history sync) is on PATH and report its version. |
+| `bazel` | toolchain | Check whether bazel or bazelisk is on PATH and report its version. |
+| `caddy` | toolchain | Check whether Caddy is on PATH and report its version. |
+| `chezmoi` | toolchain | Check whether chezmoi (dotfiles manager) is on PATH and report its version. |
+| `dua` | toolchain | Check whether dua or ncdu (disk usage analyzer) is on PATH and report its version. |
+| `fastfetch` | toolchain | Check whether fastfetch or neofetch is on PATH and report its version. |
+| `fx_tool` | toolchain | Check whether fx (terminal JSON viewer) is on PATH and report its version. |
+| `graphviz` | toolchain | Check whether Graphviz (`dot`) is on PATH and report its version. |
+| `mongosh` | toolchain | Check whether mongosh (MongoDB Shell) is on PATH and report its version. |
+| `nginx` | toolchain | Check whether nginx is on PATH and report its version. |
+| `ninja` | toolchain | Check whether ninja (build tool) is on PATH and report its version. |
+| `oha` | toolchain | Check whether oha (HTTP load tester) is on PATH and report its version. |
+| `pandoc` | toolchain | Check whether pandoc (document converter) is on PATH and report its version. |
+| `shellcheck` | toolchain | Check whether ShellCheck is on PATH and report its version. |
+| `shfmt` | toolchain | Check whether shfmt (shell formatter) is on PATH and report its version. |
+| `typst` | toolchain | Check whether typst (document compiler) is on PATH and report its version. |
+| `yazi` | toolchain | Check whether yazi (terminal file manager) is on PATH and report its version. |
+| `yq` | toolchain | Check whether yq (YAML processor) is on PATH and report its version. |
+| `cloudflared` | toolchain | Check whether cloudflared is on PATH and report its version. |
+| `sd` | toolchain | Check whether sd (find and replace) is on PATH and report its version. |
+| `tilt` | toolchain | Check whether Tilt is on PATH and report its version. |
+| `watchexec` | toolchain | Check whether watchexec is on PATH and report its version. |
+| `hyperfine` | toolchain | Check whether hyperfine (benchmarking) is on PATH and report its version. |
+| `pre-commit` | toolchain | Check whether pre-commit is on PATH and report its version. |
+| `trivy` | toolchain | Check whether Trivy is on PATH and report its version. |
+| `sops` | toolchain | Check whether sops is on PATH and report its version. |
+| `tokei` | toolchain | Check whether tokei (code statistics) is on PATH and report its version. |
+| `age` | toolchain | Check whether age is on PATH and report its version. |
+| `xh` | toolchain | Check whether xh (HTTP client) is on PATH and report its version. |
+| `btm` | toolchain | Check whether bottom (btm, system monitor) is on PATH and report its version. |
+| `kind` | toolchain | Check whether kind (Kubernetes in Docker) is on PATH and report its version. |
+| `kustomize` | toolchain | Check whether kustomize is on PATH and report its version. |
+| `minikube` | toolchain | Check whether Minikube is on PATH and report its version. |
+| `ports` | runtime | List processes bound to common local development ports (3000, 5173, 8000, 8080, etc.). |
+| `tesseract` | toolchain | Check whether Tesseract OCR is on PATH and report its version. |
+| `bandwhich` | toolchain | Check whether bandwhich (terminal bandwidth monitor) is on PATH and report its version. |
+| `excluded-ports` | runtime | Detect Hyper-V / WSL2 / WinNAT reserved TCP port ranges blocking common dev ports. |
+| `procs` | toolchain | Check whether procs (ps replacement) is on PATH and report its version. |
+| `direnv-hook` | toolchain | Check whether direnv is on PATH and report its version. |
+| `hosts-file` | runtime | Verify localhost resolution and check the hosts file for duplicate, malformed or suspicious entries. |
+| `loopback` | runtime | Bind, connect and exchange bytes over 127.0.0.1 to confirm local TCP loopback works. |
+| `mise` | toolchain | Check whether mise (development tool manager) is on PATH and report its version. |
+| `biome` | toolchain | Check whether Biome is on PATH and report its version. |
+| `mypy` | toolchain | Check whether mypy is on PATH and report its version. |
+| `pyright` | toolchain | Check whether Pyright is on PATH and report its version. |
+| `ruff` | toolchain | Check whether Ruff is on PATH and report its version. |
+| `ansible` | toolchain | Check whether ansible is on PATH and report its version. |
+| `dust` | toolchain | Check whether dust is on PATH and report its version. |
+| `kotlin` | toolchain | Check whether kotlinc is on PATH and report its version. |
+| `mosh` | toolchain | Check whether mosh (mobile shell) is on PATH and report its version. |
+| `scala` | toolchain | Check whether scala or sbt is on PATH. |
+| `terraform` | toolchain | Check whether terraform or tofu is on PATH and report their versions. |
+| `oxlint` | toolchain | Check whether oxlint is on PATH and report its version. |
+| `choco` | toolchain | Check whether the Chocolatey package manager (choco) is on PATH and report its version. |
+| `caches` | disk | Measure reclaimable space in pip, uv, npm, pnpm, cargo, gradle, and ruff caches. |
+| `disk-space` | disk | Check free space on the system drive and the current workspace drive. |
+| `gomodcache` | disk | Report the location and size of the Go module cache. |
+| `temp-dir` | disk | Verify TEMP and TMP point to existing writable directories with sufficient free space. |
+| `workspace-deps` | disk | Detect bloated node_modules, .venv, target, and build directories in the current workspace. |
+| `linux-limits` | performance | Check inotify max_user_watches and the open-file limit on Linux/WSL. |
+| `defender` | performance | Check whether dev folders have Windows Defender exclusions. |
+| `poetry` | toolchain | Report the Poetry version and size of its configured cache and virtualenv directories. |
+| `glow` | toolchain | Check for Glow, the terminal Markdown reader. |
+| `jvm-build` | toolchain | Report the versions of Maven and Gradle found on PATH. |
+| `deno` | toolchain | Check the Deno runtime version and its global command directory on PATH. |
+| `php-env` | toolchain | Report the PHP CLI and optional Composer versions on PATH. |
+| `postgres` | toolchain | Check whether psql is on PATH and report the installed client version. |
+| `cloud-cli` | toolchain | Check which of aws, az and gcloud are on PATH and report their versions. |
+| `ruby-env` | toolchain | Report the Ruby, RubyGems, and Bundler versions on PATH. |
+| `scoop` | toolchain | Check that Scoop's shims directory is on PATH and that its shims point to existing apps. |
+| `vhdx-bloat` | disk | Detect oversized Docker Desktop and WSL2 .vhdx virtual disks. |
+| `winget` | toolchain | Report WinGet health and available upgrades for common developer packages. |
+| `onedrive` | performance | Check whether the current directory, Desktop, or Documents is inside OneDrive. |
+| `pending-reboot` | windows | Inspect registry indicators that a Windows reboot may be needed before installing tools. |
+| `cpp-tools` | toolchain | Report CMake, Ninja, Clang, and compiler cache tools and check for a CMake build backend. |
+| `ide-cli` | toolchain | Check editor launchers on PATH and common Windows installations missing a launcher. |
+| `docker` | toolchain | Check whether Docker is on PATH and its configured engine responds. |
+| `conda` | toolchain | Detect Conda-family tools and warn when an active environment may override a project interpreter. |
+| `podman` | toolchain | Check whether Podman is on PATH and its Podman machine is running. |
+| `torch-cuda` | toolchain | Compare the CUDA runtime a PyTorch wheel was built for with the driver's CUDA ceiling. |
+| `browser-caches` | performance | Measure downloaded browser binaries in Playwright and Puppeteer caches. |
+| `temp-bloat` | performance | Check the disk usage of files in Windows TEMP that are at least 30 days old. |
+| `dotfiles-secrets` | security | Audit .npmrc, .pypirc, and .netrc for plaintext tokens or passwords. |
+| `msvc` | toolchain | Check for the MSVC compiler, its matching linker, and Visual Studio C++ installations. |
+| `homebrew` | toolchain | Check the installed Homebrew prefix and its bin directory on PATH. |
+| `repo-hygiene` | security | Warn when .env or .env.local in the current Git repository is tracked by Git. |
+| `xcode-clt` | toolchain | Check that macOS has an existing developer directory selected by xcode-select. |
+| `java-android` | toolchain | Check JAVA_HOME, Android SDK locations, and Java and ADB PATH precedence. |
+| `clock-sync` | windows | Check whether Windows Time is disabled or reports a significant phase offset. |
+| `claude` | ai | Check the Claude Code CLI version and validate user settings.json syntax. |
+| `codex` | ai | Check the Codex CLI version and validate the user config.toml syntax. |
+| `lm_studio` | ai | Check whether the LM Studio CLI (lms) is on PATH and its local server port (1234) is listening. |
+| `local_llm` | ai | Check whether llama-server, vLLM or Jan is on PATH or answering on its default port, and warn when another program holds the port of an installed one. |
+| `mcp-servers` | ai | Check that the command of each MCP server in Claude, Cursor, VS Code, Gemini CLI, Continue and other client configs exists. Never starts a server or shows its arguments. |
+| `ollama` | ai | Check whether Ollama CLI is on PATH and its local API port (11434) is listening. |
+| `playwright` | toolchain | Check whether Playwright is installed and browser binaries exist in the Playwright cache. |
+| `starship-config` | toolchain | Validate the TOML syntax of the Starship prompt configuration. |
+| `virtualization` | windows | Inspect the Windows hypervisor and CPU firmware virtualization flags. |
+| `python-env` | toolchain | Check active Python environments, the project .venv, and pip install defaults. |
+| `recent-crashes` | windows | Count development-tool application crashes in the Windows event log over the last 24 hours. |
+| `local-dbs` | toolchain | Check for local database clients and listeners on their common TCP ports. |
+| `dev-drive` | windows | Check local ReFS volumes for Windows Dev Drive configuration. |
+<!-- END GENERATED CHECKS -->
 
 ## Troubleshooting / FAQ
 

@@ -26,7 +26,10 @@ The descriptions below come from each check's registry metadata. A check's sugge
 | ID | Check | What it inspects |
 | --- | --- | --- |
 | `claude` | Claude Code | Check the Claude Code CLI version and validate user settings.json syntax. |
+| `codex` | OpenAI Codex CLI | Check the Codex CLI version and validate the user config.toml syntax. |
 | `lm_studio` | LM Studio Local AI | Check whether the LM Studio CLI (lms) is on PATH and its local server port (1234) is listening. |
+| `local_llm` | Local LLM servers | Check whether llama-server, vLLM or Jan is on PATH or answering on its default port, and warn when another program holds the port of an installed one. |
+| `mcp-servers` | MCP server commands | Check that the command of each MCP server in Claude, Cursor, VS Code, Gemini CLI, Continue and other client configs exists. Never starts a server or shows its arguments. |
 | `ollama` | Ollama Local AI | Check whether Ollama CLI is on PATH and its local API port (11434) is listening. |
 
 ## Disk
@@ -37,6 +40,7 @@ The descriptions below come from each check's registry metadata. A check's sugge
 | `disk-space` | Free Disk Space | Check free space on the system drive and the current workspace drive. |
 | `gomodcache` | Go Module Cache | Report the location and size of the Go module cache. |
 | `temp-dir` | TEMP / TMP Directories | Verify TEMP and TMP point to existing writable directories with sufficient free space. |
+| `workspace-deps` | Workspace Dependencies Bloat | Detect bloated node_modules, .venv, target, and build directories in the current workspace. |
 | `vhdx-bloat` | Docker & WSL2 VHDX Size | Detect oversized Docker Desktop and WSL2 .vhdx virtual disks. |
 
 ## Environment
@@ -53,6 +57,7 @@ The descriptions below come from each check's registry metadata. A check's sugge
 | ID | Check | What it inspects |
 | --- | --- | --- |
 | `app-aliases` | Windows App Execution Aliases | Check whether the WindowsApps Python execution alias shadows the real python.exe on PATH. |
+| `user-bin-links` | User Dev Bin Links & Shims | Scan user dev bin directories (~/.local/bin, ~/go/bin, CARGO_HOME/bin, APPDATA/npm) for broken symlinks or zero-byte shims. |
 
 ## Performance
 
@@ -110,6 +115,7 @@ The descriptions below come from each check's registry metadata. A check's sugge
 | `make` | Make | Check whether GNU Make is on PATH and report its version. |
 | `fd` | fd | Check whether fd (fd-find) is on PATH and report its version. |
 | `just` | just | Check whether the just command runner is on PATH and report its version. |
+| `meson` | Meson | Check whether Meson is on PATH and report its version. |
 | `pipx` | pipx | Report the pipx version and whether its installed apps can be found on PATH. |
 | `fzf` | fzf | Check whether fzf (fuzzy finder) is on PATH and report its version. |
 | `pip-config` | pip Configuration | Check pip configuration files for malformed package index URLs. |
@@ -152,6 +158,7 @@ The descriptions below come from each check's registry metadata. A check's sugge
 | `fx_tool` | fx | Check whether fx (terminal JSON viewer) is on PATH and report its version. |
 | `graphviz` | Graphviz | Check whether Graphviz (`dot`) is on PATH and report its version. |
 | `mongosh` | MongoDB Shell | Check whether mongosh (MongoDB Shell) is on PATH and report its version. |
+| `nginx` | nginx | Check whether nginx is on PATH and report its version. |
 | `ninja` | Ninja | Check whether ninja (build tool) is on PATH and report its version. |
 | `oha` | oha | Check whether oha (HTTP load tester) is on PATH and report its version. |
 | `pandoc` | pandoc | Check whether pandoc (document converter) is on PATH and report its version. |

@@ -195,18 +195,26 @@ def render_html_report(results: list[CheckResult], *, redact: bool = True) -> st
             if res.fix_hint:
                 clean_hint = html.escape(_clean(res.fix_hint, username, redact=redact))
                 hint = f'<div class="hint"><strong>Fix:</strong> <code>{clean_hint}</code></div>'
-            details_html = f'<ul class="details">{items}</ul>{hint}'
+            details_list = f'<ul class="details">{items}</ul>' if items else ""
+            expanded = " open" if res.status in (Status.WARN, Status.FAIL) else ""
+            details_html = (
+                f'<details class="check-details"{expanded}><summary>Check details</summary>'
+                f"{details_list}{hint}</details>"
+            )
 
+        name = html.escape(_clean(res.name, username, redact=redact))
+        check_id = html.escape(_clean(res.check_id, username, redact=redact))
+        category = html.escape(_clean(res.category, username, redact=redact))
         rows.append(
             "<tr>"
             f"<td>{badge}</td>"
-            f'<td><div class="chk-name">{html.escape(res.name)}</div>'
-            f'<div class="chk-meta">{html.escape(res.check_id)} · {html.escape(res.category)}</div></td>'
+            f'<td><div class="chk-name">{name}</div>'
+            f'<div class="chk-meta">{check_id} · {category}</div></td>'
             f"<td><div>{summary_html}</div>{details_html}</td>"
             "</tr>"
         )
 
-    os_info = html.escape(platform.platform())
+    os_info = html.escape(_clean(platform.platform(), username, redact=redact))
     py_info = html.escape(platform.python_version())
     ver = html.escape(__version__)
 
@@ -284,6 +292,8 @@ def render_html_report(results: list[CheckResult], *, redact: bool = True) -> st
   }}
   .chk-name {{ font-weight: 600; color: var(--text); }}
   .chk-meta {{ font-size: 12px; color: var(--muted); font-family: ui-monospace, Consolas, monospace; }}
+  .check-details {{ margin-top: 8px; }}
+  .check-details summary {{ cursor: pointer; color: var(--secondary); font-size: 13px; }}
   .details {{ margin: 8px 0 0; padding-left: 18px; color: var(--secondary); font-size: 13px; }}
   .hint {{ margin-top: 8px; font-size: 12.5px; color: var(--secondary); }}
   code {{

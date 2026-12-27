@@ -9,6 +9,7 @@ from win_dev_doctor.checks.dev_tools import (
     TOOL_PROBE_TIMEOUT_SECONDS,
     probe_tool_bounded,
 )
+from win_dev_doctor.checks.wsl import wsl_feature_details
 from win_dev_doctor.models import BaseCheck, CheckResult, Status
 
 _DOCKER_ENGINE_TIMEOUT = TOOL_PROBE_TIMEOUT_SECONDS
@@ -40,6 +41,7 @@ class DockerCheck(BaseCheck):
                 self.category,
                 Status.WARN,
                 f"Docker engine did not answer within {_DOCKER_ENGINE_TIMEOUT:.0f}s",
+                details=wsl_feature_details(),
                 fix_hint=(
                     "Docker Desktop is probably stopped: start it, wait for the whale icon, "
                     "then run `docker version`."
@@ -52,6 +54,7 @@ class DockerCheck(BaseCheck):
                 self.category,
                 Status.WARN,
                 "Docker CLI found, but its engine did not respond",
+                details=wsl_feature_details(),
                 fix_hint="Use `docker version` to check the active context and start its engine if needed.",
             )
         return CheckResult(

@@ -125,6 +125,13 @@ Also cover warning or failure paths, useful `fix_hint` values, and registry disc
 
 ### 4. Check it locally
 
+After adding or changing check metadata, regenerate both check indexes:
+
+```powershell
+uv run python scripts/generate_checks_reference.py
+uv run python scripts/generate_checks_table.py
+```
+
 ```powershell
 uv run wdd list
 uv run wdd check --only <your-id> --verbose

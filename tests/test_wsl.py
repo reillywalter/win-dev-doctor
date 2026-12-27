@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from win_dev_doctor.checks import wsl
+from win_dev_doctor.proc_timeout import BoundedResult
 
 
 class Completed:
@@ -147,6 +148,7 @@ def test_check_reports_missing_distros_instead_of_a_fake_name(fake_wsl, monkeypa
 
 
 def test_check_lists_real_distros(fake_wsl, monkeypatch) -> None:
+    monkeypatch.setattr(wsl, "wsl_feature_details", lambda: pytest.fail("unexpected probe"))
     calls, install = fake_wsl
     install(Completed(stdout=b"Ubuntu-24.04\nDebian\nAlpine\n"))
     monkeypatch.setattr(wsl.sys, "platform", "win32")
@@ -162,3 +164,44 @@ def test_check_skips_on_non_windows(monkeypatch) -> None:
     monkeypatch.setattr(wsl.sys, "platform", "linux")
 
     assert wsl.WslCheck().run().summary == "Skipped (Windows-only)"
+
+
+@pytest.mark.parametrize("status", ["empty", "error", "timeout"])
+def test_wsl_failure_includes_optional_features(monkeypatch, status) -> None:
+    monkeypatch.setattr(wsl.sys, "platform", "win32")
+    monkeypatch.setattr(wsl, "probe_wsl", lambda: wsl.WslProbe(status))
+    monkeypatch.setattr(wsl.shutil, "which", lambda name: name)
+
+    def query(cmd, *, timeout):
+        assert cmd[:4] == ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command"]
+        assert 0 < timeout <= 5
+        assert "Get-CimInstance Win32_OptionalFeature" in cmd[-1]
+        assert "VirtualMachinePlatform" in cmd[-1]
+        assert "Microsoft-Windows-Subsystem-Linux" in cmd[-1]
+        return BoundedResult(
+            "Microsoft-Windows-Subsystem-Linux=2\nVirtualMachinePlatform=1\nother=3\n", "", 0
+        )
+
+    monkeypatch.setattr(wsl, "run_bounded", query)
+    assert wsl.WslCheck().run().details == [
+        "Windows feature VirtualMachinePlatform: enabled",
+        "Windows feature Microsoft-Windows-Subsystem-Linux: disabled",
+    ]
+
+
+@pytest.mark.parametrize("result", [
+    BoundedResult("VirtualMachinePlatform=2", "access denied", 1),
+    BoundedResult("", "", None, timed_out=True),
+    BoundedResult("unexpected output", "", 0),
+])
+def test_feature_probe_ignores_unreliable_results(monkeypatch, result) -> None:
+    monkeypatch.setattr(wsl.sys, "platform", "win32")
+    monkeypatch.setattr(wsl.shutil, "which", lambda name: name)
+    monkeypatch.setattr(wsl, "run_bounded", lambda *a, **kw: result)
+    assert wsl.wsl_feature_details() == []
+
+
+def test_feature_probe_skips_non_windows(monkeypatch) -> None:
+    monkeypatch.setattr(wsl.sys, "platform", "linux")
+    monkeypatch.setattr(wsl.shutil, "which", lambda name: pytest.fail("unexpected lookup"))
+    assert wsl.wsl_feature_details() == []

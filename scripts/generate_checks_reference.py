@@ -39,6 +39,12 @@ def _cell(value: str) -> str:
     return " ".join(value.split()).replace("|", "\\|")
 
 
+def check_description(check) -> str:
+    """Return the documented description, with a fallback for older checks."""
+    description = DESCRIPTION_OVERRIDES.get(check.id, "").strip() or check.description.strip()
+    return description or "Run the targeted check to see its current diagnostic and any available fix hint."
+
+
 def render_reference() -> str:
     """Render the check index and guidance without running machine-specific checks."""
     checks_by_category = defaultdict(list)
@@ -107,11 +113,7 @@ def render_reference() -> str:
             ]
         )
         for check in checks_by_category[category]:
-            description = DESCRIPTION_OVERRIDES.get(check.id, "").strip() or check.description.strip()
-            if not description:
-                description = (
-                    "Run the targeted check to see its current diagnostic and any available fix hint."
-                )
+            description = check_description(check)
             lines.append(f"| `{_cell(check.id)}` | {_cell(check.name)} | {_cell(description)} |")
         lines.append("")
 
