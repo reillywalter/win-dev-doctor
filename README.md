@@ -518,6 +518,7 @@ Regenerate with `uv run python scripts/generate_checks_table.py`.
 | `claude` | ai | Check the Claude Code CLI version and validate user settings.json syntax. |
 | `codex` | ai | Check the Codex CLI version and validate the user config.toml syntax. |
 | `gemini` | ai | Check the Gemini CLI version and validate user settings.json syntax. |
+| `huggingface` | ai | Look for hf or huggingface-cli on PATH and measure the default Hugging Face cache. |
 | `lm_studio` | ai | Check whether the LM Studio CLI (lms) is on PATH and its local server port (1234) is listening. |
 | `local_llm` | ai | Check whether llama-server, vLLM or Jan is on PATH or answering on its default port, and warn when another program holds the port of an installed one. |
 | `mcp-servers` | ai | Check that the command of each MCP server in Claude, Cursor, VS Code, Gemini CLI, Continue and other client configs exists. Never starts a server or shows its arguments. |
