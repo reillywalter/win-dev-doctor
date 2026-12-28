@@ -598,7 +598,7 @@ def check(
     ] = False,
     report_format: Annotated[
         str,
-        typer.Option("--format", help="Output format: table, sarif, junit, or html."),
+        typer.Option("--format", help="Output format: table, plain, json, markdown, sarif, junit, or html."),
     ] = "table",
     sarif_location: Annotated[
         str | None,
@@ -710,11 +710,20 @@ def check(
     if changed and failed_only:
         raise typer.BadParameter("Choose either --changed or --failed.", param_hint="--changed")
     format_mode = report_format.strip().lower()
-    if format_mode not in ("table", "sarif", "junit", "html"):
-        raise typer.BadParameter("Choose table, sarif, junit, or html.", param_hint="--format")
-    if format_mode != "table" and json_out:
+    if format_mode not in ("table", "plain", "json", "markdown", "sarif", "junit", "html"):
+        raise typer.BadParameter(
+            "Choose table, plain, json, markdown, sarif, junit, or html.", param_hint="--format"
+        )
+    if format_mode not in ("table", "json") and json_out:
         raise typer.BadParameter(f"Choose either --json or --format {format_mode}.", param_hint="--format")
-    if clipboard and (json_out or format_mode != "table"):
+    if format_mode not in ("table", "markdown") and markdown:
+        raise typer.BadParameter(
+            f"Choose either --markdown or --format {format_mode}.", param_hint="--format"
+        )
+    json_out = json_out or format_mode == "json"
+    markdown = markdown or format_mode == "markdown"
+    plain = plain or format_mode == "plain"
+    if clipboard and (json_out or format_mode not in ("table", "markdown", "plain")):
         raise typer.BadParameter(
             "Copies the Markdown report only; drop --json or --format.",
             param_hint="--clipboard",

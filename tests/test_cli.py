@@ -1377,3 +1377,23 @@ def test_check_markdown(monkeypatch) -> None:
     assert result.exit_code == 0, result.output
     assert "| Status | Check | Summary |" in result.output
     assert "| OK | Sample (`sample`) | all good |" in result.output
+
+
+@pytest.mark.parametrize("mode", ["json", "markdown", "plain", "table"])
+def test_check_format_matches_existing_output(monkeypatch, mode) -> None:
+    checks = _summary_only_checks([Status.WARN])
+    monkeypatch.setattr("win_dev_doctor.cli.discover_checks", lambda selected: checks)
+    args = ["check", "--strict"]
+    legacy = runner.invoke(app, args if mode == "table" else [*args, f"--{mode}"])
+    result = runner.invoke(app, [*args, "--format", mode])
+
+    assert result.exit_code == legacy.exit_code == 1
+    assert result.stdout == legacy.stdout
+
+
+@pytest.mark.parametrize("mode, flag", [("json", "--markdown"), ("markdown", "--json"), ("plain", "--json")])
+def test_check_format_rejects_conflicting_output(mode, flag) -> None:
+    result = runner.invoke(app, ["check", "--format", mode, flag])
+
+    assert result.exit_code == 2
+    assert "Choose either" in result.output
