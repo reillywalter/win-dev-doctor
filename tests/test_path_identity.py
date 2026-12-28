@@ -25,6 +25,7 @@ def _variants(directory: Path) -> list[tuple[str, str]]:
         cases.append(("forward slashes", text.replace(os.sep, os.altsep)))
     if sys.platform == "win32":
         cases.append(("upper case", text.upper()))
+        cases.append(("lower case and trailing separator", text.lower() + os.sep))
     return cases
 
 
@@ -35,6 +36,7 @@ LABELS = [
     "redundant separator",
     "forward slashes",
     "upper case",
+    "lower case and trailing separator",
 ]
 
 
@@ -103,3 +105,17 @@ def test_short_names_match_their_long_spelling() -> None:
 
     assert report.duplicates == [long_spelling]
     assert plan.removed_duplicates == [long_spelling]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows drive-letter paths only apply on Windows")
+def test_case_and_trailing_backslash_are_duplicates() -> None:
+    first = "C:\\Python312"
+    second = "c:\\python312\\"
+    raw = os.pathsep.join([first, second])
+
+    report = inspect_path(raw)
+    plan = clean_path_entries(raw)
+
+    assert report.duplicates == [second]
+    assert plan.removed_duplicates == [second]
+    assert plan.raw_after == (first if Path(first).exists() else "")
