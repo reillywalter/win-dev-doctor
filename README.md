@@ -477,6 +477,7 @@ Regenerate with `uv run python scripts/generate_checks_table.py`.
 | `disk-space` | disk | Check free space on the system drive and the current workspace drive. |
 | `gomodcache` | disk | Report the location and size of the Go module cache. |
 | `temp-dir` | disk | Verify TEMP and TMP point to existing writable directories with sufficient free space. |
+| `cache-space` | disk | Warn when winget, Scoop, or uv cache folders have less than 2 GB of free disk space. |
 | `workspace-deps` | disk | Detect bloated node_modules, .venv, target, and build directories in the current workspace. |
 | `linux-limits` | performance | Check inotify max_user_watches and the open-file limit on Linux/WSL. |
 | `defender` | performance | Check whether dev folders have Windows Defender exclusions. |
