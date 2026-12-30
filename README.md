@@ -378,6 +378,7 @@ Regenerate with `uv run python scripts/generate_checks_table.py`.
 | `elixir` | toolchain | Detect Elixir and Mix on PATH and report their versions. |
 | `clang` | toolchain | Detect Clang on PATH and report its version. |
 | `dotnet` | toolchain | Report the selected .NET SDK, installed SDK count, and local NuGet configuration. |
+| `gpu` | ai | Report Windows GPU models, drivers and CUDA, ROCm/HIP, DirectML and Vulkan runtime files. |
 | `zig` | toolchain | Detect Zig compiler on PATH and report its version. |
 | `git` | toolchain | Verify Git identity, core.longpaths, and line-ending (core.autocrlf) settings. |
 | `git-defaults` | toolchain | Report the global init.defaultBranch and pull.rebase settings. |
