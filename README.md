@@ -402,7 +402,7 @@ Regenerate with `uv run python scripts/generate_checks_table.py`.
 | `sqlite3` | toolchain | Check whether the sqlite3 command-line shell is on PATH and report its version. |
 | `paging-file` | windows | Check whether the Windows paging file (virtual memory) is enabled and adequately sized. |
 | `redis-cli` | toolchain | Check whether the redis-cli command-line client is on PATH and report its version. |
-| `windows-terminal` | windows | Check that Windows Terminal settings.json contains valid JSON. |
+| `windows-terminal` | windows | Validate Windows Terminal settings.json and inspect the default profile's font. |
 | `jq` | toolchain | Check whether the jq JSON processor is on PATH and report its version. |
 | `python-launcher` | toolchain | Check the Windows Python launcher and detect a Store alias shadowing Python on PATH. |
 | `media-cli` | toolchain | Check whether ffmpeg, ffprobe and magick are on PATH and report their versions. |

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from win_dev_doctor.checks import windows_terminal
 from win_dev_doctor.models import Status
 
@@ -14,6 +16,55 @@ def _set_windows(monkeypatch) -> None:
 
 def _settings_path(tmp_path):
     return tmp_path.joinpath(*windows_terminal.SETTINGS_RELATIVE_PATH)
+
+
+@pytest.mark.parametrize(
+    ("selector", "override", "expected"),
+    [
+        ("{ABC}", {"font": {"face": "JetBrainsMono Nerd Font"}}, "Nerd Font"),
+        ("Shell", {"fontFace": "Cascadia Code NF"}, "Nerd Font"),
+        ("Shell", {"font": {"size": 12}}, "Consolas"),
+        ("Shell", {"font": {"face": "Custom Face"}}, "coverage unknown"),
+        ("Unavailable", {}, "Consolas"),
+    ],
+)
+def test_default_profile_font(monkeypatch, tmp_path, selector, override, expected):
+    _set_windows(monkeypatch)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    path = _settings_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    settings = {
+        "defaultProfile": selector,
+        "profiles": {
+            "defaults": {"font": {"face": "Consolas"}},
+            "list": [
+                {"name": "Other", "font": {"face": "Unrelated"}},
+                {"name": "Shell", "guid": "{abc}", "commandline": "private-command", **override},
+            ],
+        },
+    }
+    path.write_text(json.dumps(settings), encoding="utf-8")
+
+    result = windows_terminal.WindowsTerminalCheck().run()
+
+    assert result.status is Status.OK
+    assert expected in " ".join(result.details)
+    assert "private-command" not in str(result.to_dict())
+    assert "Unrelated" not in str(result.details)
+
+
+@pytest.mark.parametrize("profiles", [None, {}, {"list": [None], "defaults": {"font": 42}}])
+def test_no_explicit_font(monkeypatch, tmp_path, profiles):
+    _set_windows(monkeypatch)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    path = _settings_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"profiles": profiles}), encoding="utf-8")
+
+    result = windows_terminal.WindowsTerminalCheck().run()
+
+    assert result.status is Status.OK
+    assert "No explicit font" in " ".join(result.details)
 
 
 def test_windows_terminal_skips_non_windows(monkeypatch) -> None:

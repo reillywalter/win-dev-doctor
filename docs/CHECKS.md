@@ -246,7 +246,7 @@ The descriptions below come from each check's registry metadata. A check's sugge
 | `symlinks` | Developer Mode & Symlinks | Verify non-admin symlink creation (required by pnpm, uv, git, and monorepos). |
 | `power-plan` | Windows Power Plan | Read the active Windows power plan and warn when Power Saver may throttle builds. |
 | `paging-file` | Windows Paging File | Check whether the Windows paging file (virtual memory) is enabled and adequately sized. |
-| `windows-terminal` | Windows Terminal Settings | Check that Windows Terminal settings.json contains valid JSON. |
+| `windows-terminal` | Windows Terminal Settings | Validate Windows Terminal settings.json and inspect the default profile's font. |
 | `wsl` | WSL2 Status | Check whether WSL is available and list installed Linux distributions. |
 | `wslconfig` | WSL2 Memory Limit | Check whether .wslconfig caps WSL2 memory and swap so Vmmem cannot take all host RAM. |
 | `pending-reboot` | Pending Windows reboot | Inspect registry indicators that a Windows reboot may be needed before installing tools. |

@@ -17,11 +17,53 @@ SETTINGS_RELATIVE_PATH = (
 )
 
 
+def _font_face(profile: object) -> str:
+    if not isinstance(profile, dict):
+        return ""
+    font = profile.get("font")
+    face = font.get("face") if isinstance(font, dict) else None
+    if not isinstance(face, str) or not face.strip():
+        face = profile.get("fontFace")
+    return face.strip() if isinstance(face, str) else ""
+
+
+def _font_detail(settings: object) -> str:
+    # Report only recognized font families, never arbitrary profile settings.
+    settings = settings if isinstance(settings, dict) else {}
+    profiles = settings.get("profiles")
+    defaults = profiles.get("defaults") if isinstance(profiles, dict) else None
+    entries = profiles.get("list") if isinstance(profiles, dict) else profiles
+    selector = settings.get("defaultProfile")
+    face = ""
+    if isinstance(selector, str) and selector and isinstance(entries, list):
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            guid = entry.get("guid")
+            if selector == entry.get("name") or (
+                isinstance(guid, str) and selector.casefold() == guid.casefold()
+            ):
+                face = _font_face(entry)
+                break
+
+    source = "Default profile" if face else "Profile defaults"
+    face = face or _font_face(defaults)
+    if not face:
+        return "No explicit font found for the default profile or profile defaults."
+    normalized = face.casefold()
+    if "nerd font" in normalized or normalized.endswith((" nf", " nfm", " nfp")):
+        return f"{source}: Nerd Font configured (installation not verified)."
+    for family in ("Cascadia Mono", "Cascadia Code", "Consolas"):
+        if normalized == family.casefold():
+            return f"{source}: {family} configured. Use a Nerd Font if prompt icons are missing."
+    return f"{source}: custom font configured, glyph coverage unknown."
+
+
 class WindowsTerminalCheck(BaseCheck):
     id = "windows-terminal"
     name = "Windows Terminal Settings"
     category = "windows"
-    description = "Check that Windows Terminal settings.json contains valid JSON."
+    description = "Validate Windows Terminal settings.json and inspect the default profile's font."
     order = 47
 
     def run(self) -> CheckResult:
@@ -69,7 +111,7 @@ class WindowsTerminalCheck(BaseCheck):
                     f"Cannot read Windows Terminal settings.json at {settings_path}: {exc}",
                 )
         try:
-            json.loads(text)
+            settings = json.loads(text)
         except json.JSONDecodeError as exc:
             return CheckResult(
                 self.id,
@@ -93,4 +135,5 @@ class WindowsTerminalCheck(BaseCheck):
             self.category,
             Status.OK,
             f"Windows Terminal settings.json is valid: {settings_path}",
+            details=[_font_detail(settings)],
         )
