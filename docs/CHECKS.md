@@ -200,6 +200,7 @@ The descriptions below come from each check's registry metadata. A check's sugge
 | `postgres` | PostgreSQL client | Check whether psql is on PATH and report the installed client version. |
 | `cloud-cli` | Cloud CLIs | Check which of aws, az and gcloud are on PATH and report their versions. |
 | `ruby-env` | Ruby toolchain | Report the Ruby, RubyGems, and Bundler versions on PATH. |
+| `aws_cli` | AWS CLI | Check the AWS CLI version and whether AWS_PROFILE or a local config file is present. |
 | `scoop` | Scoop | Check that Scoop's shims directory is on PATH and that its shims point to existing apps. |
 | `winget` | WinGet | Report WinGet health and available upgrades for common developer packages. |
 | `cpp-tools` | C++ build tools | Report CMake, Ninja, Clang, and compiler cache tools and check for a CMake build backend. |

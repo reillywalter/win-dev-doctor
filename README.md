@@ -477,6 +477,7 @@ Regenerate with `uv run python scripts/generate_checks_table.py`.
 | `postgres` | toolchain | Check whether psql is on PATH and report the installed client version. |
 | `cloud-cli` | toolchain | Check which of aws, az and gcloud are on PATH and report their versions. |
 | `ruby-env` | toolchain | Report the Ruby, RubyGems, and Bundler versions on PATH. |
+| `aws_cli` | toolchain | Check the AWS CLI version and whether AWS_PROFILE or a local config file is present. |
 | `scoop` | toolchain | Check that Scoop's shims directory is on PATH and that its shims point to existing apps. |
 | `vhdx-bloat` | disk | Detect oversized Docker Desktop and WSL2 .vhdx virtual disks. |
 | `winget` | toolchain | Report WinGet health and available upgrades for common developer packages. |
