@@ -1910,11 +1910,38 @@ def _run_defender_flow(*, dry_run: bool, yes: bool, console: Console) -> None:
     console.print("[bold green]Defender exclusions added.[/bold green]")
 
 
+# Hints can contain prose, local paths, and plugin output. Only these known
+# command snippets can become executable lines in the generated script.
+_FIX_PREVIEW_COMMANDS: dict[str, tuple[str, ...]] = {
+    "path-length": ("wdd fix --dry-run", "wdd fix"),
+    "tools": ("winget install Git.Git astral-sh.uv OpenJS.NodeJS.LTS",),
+}
+
+
+def _print_fix_preview() -> None:
+    lines = ["# Fix preview for failed checks. Review before running in PowerShell."]
+    timeout = _resolve_check_timeout(None)
+    for check in discover_checks(include_deep=True):
+        result, _ = _timed_check(check, isolate_failure=True, timeout=timeout)
+        if result.status != Status.FAIL:
+            continue
+        hint = (result.fix_hint or "").strip()
+        instructions = f"{check.id}: {hint or 'No fix hint available.'}"
+        lines.append("")
+        lines.extend(f"# {line}" for line in instructions.splitlines())
+        lines.extend(
+            command for command in _FIX_PREVIEW_COMMANDS.get(check.id, ()) if f"`{command}`" in hint
+        )
+    if len(lines) == 1:
+        lines.append("# No failing checks found.")
+    typer.echo("\n".join(lines))
+
+
 @app.command()
 def fix(
     dry_run: Annotated[
         bool,
-        typer.Option("--dry-run", help="Preview PATH and Git fixes without applying them."),
+        typer.Option("--dry-run", help="Preview fixes without applying them."),
     ] = False,
     rollback: Annotated[
         bool,
@@ -1990,8 +2017,35 @@ def fix(
         ),
     ] = None,
     no_color: NoColorOption = False,
+    all_checks: Annotated[
+        bool,
+        typer.Option("--all", help="With --dry-run, print a PowerShell fix preview for all failed checks."),
+    ] = False,
 ) -> None:
     """Safely fix user PATH and Git Windows settings with automatic backup and rollback."""
+    if all_checks:
+        if not dry_run:
+            raise typer.BadParameter("Requires --dry-run.", param_hint="--all")
+        if (
+            rollback
+            or list_backups_
+            or restore is not None
+            or no_path
+            or no_git
+            or yes
+            or symlinks
+            or interactive
+            or long_paths
+            or defender
+            or wslconfig
+            or only is not None
+        ):
+            raise typer.BadParameter(
+                "Use --all and --dry-run without other fix options.", param_hint="--all"
+            )
+        _print_fix_preview()
+        return
+
     console = _command_console(no_color)
     if only is not None:
         if (
